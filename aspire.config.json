@@ -1,0 +1,26 @@
+{
+  "appHost": {
+    "path": "apphosts/Storage.Blobs.AppHost/Storage.Blobs.AppHost.csproj"
+  },
+  "sdk": {
+    "version": "17.0.0"
+  },
+  "channel": "stable",
+  "profiles": {
+    "https": {
+      "applicationUrl": "https://localhost:17190;http://localhost:15090",
+      "environmentVariables": {
+        "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "https://localhost:21225",
+        "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "https://localhost:22016"
+      }
+    },
+    "http": {
+      "applicationUrl": "http://localhost:15090",
+      "environmentVariables": {
+        "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "http://localhost:19187",
+        "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "http://localhost:20137",
+        "ASPIRE_ALLOW_UNSECURED_TRANSPORT": "true"
+      }
+    }
+  }
+}

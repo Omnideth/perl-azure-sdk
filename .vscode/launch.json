@@ -1,0 +1,53 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "perl",
+      "request": "launch",
+      "name": "Perl: Debug Current File",
+      "program": "${file}",
+      "inc": [
+        "${workspaceFolder}/src/lib"
+      ],
+      "stopOnEntry": false,
+      "env": {}
+    },
+    {
+      "type": "perl",
+      "request": "launch",
+      "name": "Perl: Debug Unit Tests",
+      "program": "${workspaceFolder}/tests/unit/azure-sdk-load.t",
+      "inc": [
+        "${workspaceFolder}/src/lib"
+      ],
+      "stopOnEntry": false,
+      "env": {}
+    },
+    {
+      "type": "perl",
+      "request": "launch",
+      "name": "Perl: Debug Smoke Tests",
+      "program": "${workspaceFolder}/tests/smoke/live-harness-smoke.t",
+      "inc": [
+        "${workspaceFolder}/src/lib"
+      ],
+      "stopOnEntry": false,
+      "env": {
+        "AZURE_STORAGE_BLOB_ENDPOINT": "http://127.0.0.1:10000/devstoreaccount1",
+        "AZURE_COSMOS_ENDPOINT": "https://localhost:8081",
+        "AZURE_SERVICE_BUS_ENDPOINT": "amqp://localhost:5672"
+      }
+    },
+    {
+      "type": "perl",
+      "request": "launch",
+      "name": "Perl: Debug AppHost Integration Test",
+      "program": "${workspaceFolder}/tests/integration/apphost/connection-wiring.t",
+      "inc": [
+        "${workspaceFolder}/src/lib"
+      ],
+      "stopOnEntry": false,
+      "env": {}
+    }
+  ]
+}
