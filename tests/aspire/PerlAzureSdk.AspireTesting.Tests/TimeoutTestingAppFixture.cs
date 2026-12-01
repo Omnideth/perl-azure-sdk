@@ -9,10 +9,10 @@ public sealed class TimeoutTestingAppFixture
     : PerlResourceTestFixture<Projects.PerlAzureSdk_Testing_AppHost>
 {
     /// <summary>
-    /// Initializes the probe fixture with enough time to launch Perl before cancellation.
+    /// Initializes the probe fixture with enough time to launch Perl and flush initial output on CI before cancellation.
     /// </summary>
     public TimeoutTestingAppFixture()
-        : base(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(2))
+        : base(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(10))
     {
     }
 }
