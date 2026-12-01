@@ -1,0 +1,10 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- Prefer .NET 11 when the active SDK supports it; fall back to .NET 10 on .NET 10 SDKs or via -p:AzureSdkTargetFramework=net10.0. -->
+    <AzureSdkTargetFramework Condition="'$(AzureSdkTargetFramework)' == '' and '$(NETCoreSdkVersion)' != '' and $([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '11.0'))">net11.0</AzureSdkTargetFramework>
+    <AzureSdkTargetFramework Condition="'$(AzureSdkTargetFramework)' == ''">net10.0</AzureSdkTargetFramework>
+    <TargetFramework>$(AzureSdkTargetFramework)</TargetFramework>
+  </PropertyGroup>
+
+</Project>

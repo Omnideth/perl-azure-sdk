@@ -1,0 +1,150 @@
+name: Perl SDK test suite
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  perl-tests:
+    name: Perl ${{ matrix.name }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: unit
+            path: tests/unit/
+          - name: tooling
+            path: tests/tooling/
+          - name: smoke
+            path: tests/smoke/
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Perl 5.42
+        uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.42'
+
+      - name: Install native Perl dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libxml2-dev
+
+      - name: Install Perl dependencies
+        run: cpanm --notest --installdeps .
+
+      - name: Run Perl ${{ matrix.name }} tests
+        run: prove -r -I src/lib "${{ matrix.path }}"
+
+  cpan-distribution:
+    name: CPAN distribution build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Perl 5.42
+        uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.42'
+
+      - name: Install native Perl dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libxml2-dev
+
+      - name: Install Perl dependencies
+        run: cpanm --notest --installdeps .
+
+      - name: Build, disttest, inspect, and install release tarball
+        run: perl src/scripts/build-cpan-release.pl
+
+      - name: Resolve prerequisites from tarball metadata into an empty library
+        run: |
+          cpanm --notest -L "$RUNNER_TEMP/empty-lib" ./Azure-SDK-*.tar.gz
+          cpanm --test-only -L "$RUNNER_TEMP/empty-lib" ./Azure-SDK-*.tar.gz
+
+  targeted-integration:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Aspire test foundation
+            slug: aspire-testing
+            project: tests/aspire/PerlAzureSdk.AspireTesting.Tests/PerlAzureSdk.AspireTesting.Tests.csproj
+            filter: Category!=Integration
+          - name: Blob Storage
+            slug: storage-blobs
+            project: tests/aspire/Storage.Blobs.Tests/Storage.Blobs.Tests.csproj
+            filter: Category=Integration
+          - name: Queue Storage
+            slug: storage-queues
+            project: tests/aspire/Storage.Queues.Tests/Storage.Queues.Tests.csproj
+            filter: Category=Integration
+          - name: Table Storage
+            slug: storage-tables
+            project: tests/aspire/Storage.Tables.Tests/Storage.Tables.Tests.csproj
+            filter: Category=Integration
+          - name: App Configuration
+            slug: app-configuration
+            project: tests/aspire/AppConfiguration.Tests/AppConfiguration.Tests.csproj
+            filter: Category=Integration
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 11 and .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            11.0.x
+            10.0.x
+
+      - name: Set up Perl 5.42
+        uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.42'
+
+      - name: Install native Perl dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libxml2-dev
+
+      - name: Install Perl dependencies
+        run: cpanm --notest --installdeps .
+
+      - name: Install stable Aspire CLI
+        run: |
+          dotnet tool install --global Aspire.Cli --version 17.0.0
+          echo "AspireCliPath=$(command -v aspire)" >> "$GITHUB_ENV"
+          aspire --version
+
+      - name: Verify Docker
+        run: docker info
+
+      - name: Run targeted integration project
+        run: >-
+          dotnet test "${{ matrix.project }}"
+          --configuration Release
+          --filter "${{ matrix.filter }}"
+          --logger "trx;LogFileName=${{ matrix.slug }}.trx"
+          --results-directory "artifacts/test-results/${{ matrix.slug }}"
+
+      - name: Publish test results and redacted failure logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.slug }}-test-results
+          path: artifacts/test-results/${{ matrix.slug }}/*.trx
+          if-no-files-found: warn
+          retention-days: 14

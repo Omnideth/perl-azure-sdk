@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="../../apphosts/PerlAzureSdk.AppHost.Commands/PerlAzureSdk.AppHost.Commands.csproj" />
+  <Project Path="AppConfiguration.Tests/AppConfiguration.Tests.csproj" />
+  <Project Path="PerlAzureSdk.AspireTesting.Tests/PerlAzureSdk.AspireTesting.Tests.csproj" />
+  <Project Path="Storage.Blobs.Tests/Storage.Blobs.Tests.csproj" />
+  <Project Path="Storage.Queues.Tests/Storage.Queues.Tests.csproj" />
+  <Project Path="Storage.Tables.Tests/Storage.Tables.Tests.csproj" />
+</Solution>

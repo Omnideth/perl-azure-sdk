@@ -1,0 +1,38 @@
+// For format details, see https://aka.ms/devcontainer.json. For config options, see the
+// README at: https://github.com/devcontainers/templates/tree/main/src/dotnet
+{
+	"name": "Azure SDK Dev Container",
+	"image": "perl:5.42-bookworm",
+	"containerEnv": {
+		"LANG": "C.UTF-8",
+		"LC_ALL": "C.UTF-8"
+	},
+	"features": {
+		"ghcr.io/devcontainers/features/dotnet:2": {
+			"version": "11.0",
+			"additionalVersions": "10.0"
+		},
+		"ghcr.io/microsoft/aspire-devcontainer-feature/aspire:2": {},
+		"ghcr.io/devcontainers/features/docker-in-docker:4.0.0": {},
+		"ghcr.io/dnegstad/devcontainer-dev-certs/devcontainer-dev-certs:1": {}
+	},
+
+	"hostRequirements": {
+		"cpus": 2,
+		"memory": "8gb"
+	},
+	"postCreateCommand": "bash .devcontainer/postCreate.sh",
+
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"GitHub.copilot",
+				"GitHub.copilot-chat",
+				"microsoft-aspire.aspire-vscode",
+				"ms-dotnettools.csdevkit",
+				"Nihilus118.perl-debugger",
+				"bscan.perlnavigator"
+			]
+		}
+	}
+}
