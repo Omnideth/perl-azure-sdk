@@ -523,7 +523,7 @@ Exit criteria: another contributor can clone the repo, restore packages, start A
 
 Plan links: [`auth-roadmap.md`](auth-roadmap.md), [`plans/03-identity-credentials.md`](03-identity-credentials.md), [`plans/04-default-credential-chain.md`](04-default-credential-chain.md), [`plans/05-interactive-user-credentials.md`](05-interactive-user-credentials.md), [`plans/15-management-plane-coverage.md`](15-management-plane-coverage.md), [Completed orchestration boundary](completed/plan-archive.md#native-aspire-application-model-integration)
 
-Complete the three-part authentication portfolio in [`auth-roadmap.md`](auth-roadmap.md): preserve Shared Key request signing, add SAS delegation where the service supports it, and implement identity once in Core/`Azure::Identity`. Back-apply the portfolio before using remote-only services as its first consumers. Keep cloud resources out of the default inner loop and add a hosting integration only when endpoint injection, credentials, cost control, and teardown are defined.
+Complete the three-part authentication portfolio in [`auth-roadmap.md`](auth-roadmap.md): preserve Shared Key request signing, add SAS delegation where the service supports it, and implement identity once through Core token contracts plus `Azure::SDK::Identity::*` providers. Back-apply the portfolio before using remote-only services as its first consumers. Keep cloud resources out of the default inner loop and add a hosting integration only when endpoint injection, credentials, cost control, and teardown are defined.
 
 Precomputed account/service SAS consumption for Blob, Queue, and Table lands
 earlier under the initial-release roadmap. Phase 13 builds on that input path;
@@ -867,3 +867,4 @@ Issues (mostly SAST findings) surfaced during Phase 2 that were triaged and reme
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-13 00:16:45 -06:00` | Aligned the Phase 13 identity boundary with Step 2.1: Core owns token contracts and `Azure::SDK::Identity::*` owns providers. |

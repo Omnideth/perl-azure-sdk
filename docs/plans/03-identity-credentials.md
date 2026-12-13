@@ -2,7 +2,7 @@
 
 This roadmap should be updated as work is done.
 
-Overall status: ⬜ Planned. No `Azure::Identity` package exists yet; Core's
+Overall status: ⬜ Planned. No `Azure::SDK::Identity` package exists yet; Core's
 static bearer credential does not acquire, cache, or refresh tokens.
 This plan owns token contracts/providers; the [auth roadmap](auth-roadmap.md)
 owns service retrofit and release claims.
@@ -52,20 +52,49 @@ Provide credential types that acquire and refresh Microsoft Entra access tokens 
 
 ## Recommended Perl design
 
+The v1 package layout is locked: providers use the `Azure::SDK::Identity::*`
+namespace inside the existing `Azure-SDK` distribution. Shared credential
+contracts live under `Azure::SDK::Core`, matching the separation used by
+Python's `azure-core` and .NET's `Azure.Core` while preserving the current
+single-CPAN-distribution baseline.
+
 Start with a minimal token contract:
 
-- `Azure::Identity::TokenCredential`
-- `Azure::Identity::AccessToken`
+- `Azure::SDK::Core::TokenCredential`
+- `Azure::SDK::Core::AccessToken`
+- `Azure::SDK::Core::TokenRequestContext`
 
-Then implement:
+`TokenCredential->get_token($context)` accepts one explicit context object.
+Its `scopes` are required, while `claims` and `tenant_id` are optional.
+`AccessToken` wraps the token text in `SecretString`, represents
+`expires_on` and optional `refresh_on` as UTC epoch seconds, and carries a
+`token_type` defaulting to `Bearer`. The v1 Core policy accepts only `Bearer`;
+PoP remains outside the implemented policy contract rather than being implied
+by a free-form token-type value.
 
-1. `EnvironmentCredential`
-2. `ClientSecretCredential`
-3. `ClientCertificateCredential`
-4. `ManagedIdentityCredential`
-5. `WorkloadIdentityCredential`
+Each credential instance owns one in-memory cache. Normalize the cache key as
+`(tenant, sorted/deduplicated scopes, claims)`; honor `refresh_on` when present
+and otherwise treat the token as stale five minutes before `expires_on`. Never
+continue serving a token after that threshold. Compare `$$` on cache access and
+clear inherited state after `fork()`. Do not add fake cross-thread locks or
+implicit disk persistence. A future service-policy cache, shared-cache adapter,
+or explicit persistent cache can remain behind `get_token` without changing
+callers.
 
-Keep the credential interface transport-agnostic so it can plug into any future client package.
+Provider implementation order is pending the Step 2 provider-slice decision.
+The candidate zero-new-XS v1 set is:
+
+1. `Azure::SDK::Identity::EnvironmentCredential`
+2. `Azure::SDK::Identity::ClientSecretCredential`
+3. `Azure::SDK::Identity::WorkloadIdentityCredential`
+4. `Azure::SDK::Identity::ManagedIdentityCredential`
+5. CLI-backed credentials owned by plan 04
+
+`Azure::SDK::Identity::ClientCertificateCredential` remains conditional:
+Gate 2.4 must decide v1 versus post-v1, and Gate 2.5 must select a backend
+only if v1 is chosen.
+Keep the credential interface transport-agnostic so it can plug into any
+future client package.
 
 ## Minimal-dependency guidance for Perl
 
@@ -76,11 +105,13 @@ Keep the credential interface transport-agnostic so it can plug into any future 
 - `Time::HiRes`
 - `MIME::Base64`
 
-### Recommended dependency
+### Certificate dependency remains undecided
 
-- `CryptX`
+No new crypto dependency is approved yet. If certificate authentication is
+accepted for v1, compare the existing `Net::SSLeay` stack with `CryptX` plus a
+PKCS#12 parser and verify both Windows and Linux.
 
-`CryptX` is the one dependency worth accepting early if certificate-based auth or JWT signing is required. Reimplementing modern crypto correctly in pure SDK code is a bad trade.
+Reimplementing certificate/JWT signing in SDK code is not an option.
 
 ## Expected deliverables
 
@@ -92,7 +123,9 @@ Keep the credential interface transport-agnostic so it can plug into any future 
 
 ## Perl-specific recommendation
 
-Do not couple identity to a single service client. Identity should be a standalone package usable everywhere in the SDK and in the Aspire harness.
+Do not couple identity to a single service client. The Identity module family
+must be reusable across the SDK and Aspire harness, while remaining in the
+selected single `Azure-SDK` distribution.
 
 ## 1. Define The Token Contract
 
@@ -124,6 +157,10 @@ Gate: provider tests pass and secrets/assertions never enter output or serializa
 
 | Topic | Preferred approach | Alternative | Tradeoff or rejection reason |
 | --- | --- | --- | --- |
+| Identity packaging | `Azure::SDK::Identity::*` inside `Azure-SDK`; token contracts in `Azure::SDK::Core` | Separate `Azure-Identity` distribution with `Azure::Identity::*` | Python/.NET use separate Identity packages, but Perl's current one-distribution baseline avoids PAUSE namespace claims and split-release overhead. Revisit after independent demand appears. |
+| Token request shape | `TokenCredential->get_token($context)` with explicit Core request/token objects | Python-style direct named arguments or reuse request `apply` | Context matches .NET's extensible model and keeps scopes/challenge data out of request policy. `apply` cannot acquire or refresh a token for a service-owned scope. |
+| Token scheme metadata | Store `token_type`, default to `Bearer`, and enforce Bearer-only in the v1 Core policy | Omit the field or advertise arbitrary schemes | .NET models token type and PoP details; Python's standard bearer policy still forces `Bearer`. Recording the scheme is future-ready without claiming unsupported PoP behavior. |
+| Caching | Per-instance normalized in-memory cache, `refresh_on`/5-minute skew, and `$$` reset; optional layers later | Policy-only, dual-layer, process-shared, or persistent cache in v1 | Python/.NET benefit from MSAL/cache libraries not present for Perl. One provider cache delivers v1 auth behavior without persistent-secret or thread-sharing risk; later layers can remain internal. |
 | Foundation | Shared token contract, injected HTTP/clock, in-memory cache | Service-specific login or static-token-only APIs | Static tokens cannot provide refresh; shared contracts avoid divergent credential behavior. |
 | Dependencies | Existing HTTP/JSON plus maintained crypto only when needed | Reimplement assertion signing | Avoid unsafe crypto and unnecessary installation cost. |
 
@@ -131,3 +168,7 @@ Gate: provider tests pass and secrets/assertions never enter output or serializa
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-13 00:18:30 -06:00` | Marked the provider slice and certificate backend as pending Step 2 Gates 2.4-2.5 rather than accepted implementation scope. |
+| `2026-12-13 00:08:27 -06:00` | Defined v1 provider cache semantics and the non-breaking path for later policy, shared, or persistent cache layers. |
+| `2026-12-12 23:28:34 -06:00` | Defined the Step 2.2 Core token contract, including SecretString storage, UTC epoch expiry, optional refresh time, and token-type metadata with Bearer-only v1 enforcement. |
+| `2026-12-12 23:15:56 -06:00` | Locked the v1 namespace/distribution boundary: `Azure::SDK::Identity::*` providers in `Azure-SDK`, shared token contracts in `Azure::SDK::Core`. |

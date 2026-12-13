@@ -45,12 +45,12 @@ Rich structured events, tracing spans, and exporters are not implemented.
 | Blob, Queue, Table | Shared Key connection string; precomputed SAS via endpoint/credential, SAS URL, or SAS connection string | Aspire-managed Azurite, including explicit path-style endpoints |
 | App Configuration | Connection-string HMAC | Anonymous loopback emulator traffic; snapshots unsupported by emulator 1.0.2 |
 
-No `Azure::Identity` acquisition/cache/refresh, default credential discovery,
+No `Azure::SDK::Identity` acquisition/cache/refresh, default credential discovery,
 public SAS issuance, stored-access-policy management, or user-delegation SAS is
 advertised. Core's static bearer credential is not integrated Entra support.
 
 Storage Shared Key connection strings still accept remote HTTP. The
-[authentication plan](../plans/auth-roadmap.md#2-preserve-and-audit-shared-key-signing)
+[authentication plan](../plans/auth-roadmap.md#5-harden-shared-key-remote-http-enforcement)
 owns HTTPS hardening and an explicit emulator-hostname exception; successful
 HTTPS live tests do not close this gap. SAS and App Configuration endpoint rules
 already reject insecure remote use.

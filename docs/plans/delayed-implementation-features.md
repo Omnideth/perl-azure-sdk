@@ -93,7 +93,9 @@ existing consumers that must be revisited.
 Outcome: one service-neutral identity package acquires, caches, refreshes, and
 protects Entra access tokens.
 
-- [ ] Implement `Azure::Identity::TokenCredential` and `AccessToken`.
+- [ ] Implement `Azure::SDK::Core::TokenCredential`,
+  `TokenRequestContext`, and `AccessToken`; providers use
+  `Azure::SDK::Identity::*`.
 - [ ] Implement the accepted Phase 13 credential subset from environment, client secret, managed identity, and workload identity sources.
 - [ ] Keep tenant, authority host, client ID, and cloud configuration independent of service clients.
 - [ ] Store client secrets, certificate passwords, and acquired tokens in `SecretString`.
@@ -228,3 +230,4 @@ has executable validation.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-13 00:16:45 -06:00` | Applied the Step 2.1 namespace decision: shared token contracts belong to `Azure::SDK::Core`, and identity providers belong to `Azure::SDK::Identity`. |

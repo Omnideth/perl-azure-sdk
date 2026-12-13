@@ -49,7 +49,7 @@ Offer one "just work" credential that tries a sensible sequence of local-develop
 
 ## Recommended Perl design
 
-Create `Azure::Identity::DefaultCredential` backed by:
+Create `Azure::SDK::Identity::DefaultCredential` backed by:
 
 1. `EnvironmentCredential`
 2. `WorkloadIdentityCredential`
@@ -108,6 +108,7 @@ Gate: deterministic failure tests and the selected live flow pass before clients
 
 | Topic | Preferred approach | Alternative | Tradeoff or rejection reason |
 | --- | --- | --- | --- |
+| Namespace | `Azure::SDK::Identity::DefaultCredential` in the `Azure-SDK` distribution | `Azure::Identity::DefaultCredential` in a separate distribution | Python/.NET split Identity packaging, but Perl v1 keeps one CPAN namespace/release until independent Identity demand justifies a split. |
 | Discovery | Explicit portable provider list | Copy every IDE provider | Avoid platform coupling and ambiguous fallback. |
 | Failures | Stop on a broken selected hosted credential | Continue after every failure | Silent fallback can authenticate as the wrong identity. |
 
@@ -115,3 +116,4 @@ Gate: deterministic failure tests and the selected live flow pass before clients
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-12 23:15:56 -06:00` | Applied the Step 2.1 packaging decision to the chain name and documented the Core/Identity distribution boundary. |

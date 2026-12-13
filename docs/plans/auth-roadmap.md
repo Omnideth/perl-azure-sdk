@@ -4,686 +4,751 @@ This roadmap should be updated as work is done.
 
 Overall status: 🟡 In progress
 
-This document owns the authentication model for the Perl Azure SDK. It explains
-the supported mechanisms, records how the major Azure SDKs expose them, and
-turns Shared Key, shared access signature (SAS), and Microsoft Entra OAuth 2.0
-support into explicit implementation work.
+This document owns the authentication architecture, decision gates, prerequisite
+bug fixes, and delivery sequence for the Perl Azure SDK. It covers Shared Key
+request signing, shared access signatures (SAS), and Microsoft Entra OAuth 2.0
+bearer authentication across current and future service clients.
 
-The top-level schedule remains in
-[`perl-azure-sdk-roadmap.md`](perl-azure-sdk-roadmap.md). Deferred feature IDs
-and cross-client retrofit state remain in
-[`delayed-implementation-features.md`](delayed-implementation-features.md), and
-observable compatibility differences remain in
-[`interoperability-roadmap.md`](interoperability-roadmap.md).
-
-The initial public release takes one bounded slice from this roadmap: preserve
-the existing Storage Shared Key and App Configuration HMAC paths. Step 3 is now
-complete: Blob, Queue, and Table can consume independently generated account
-and service SAS values. SAS issuance, stored access policy management,
-user-delegation SAS, and Entra credentials remain later work.
+Public milestones live in [`perl-azure-sdk-roadmap.md`](perl-azure-sdk-roadmap.md),
+deferred feature IDs and back-application status in
+[`delayed-implementation-features.md`](delayed-implementation-features.md),
+protocol differences in [`interoperability-roadmap.md`](interoperability-roadmap.md),
+implemented client behavior in [`current-auth-options.md`](../guides/current-auth-options.md),
+and initial-release evidence in [`initial-release-roadmap.md`](../initial-release-roadmap.md).
 
 ## Roadmap Overview
 
 | Step # | Name | Blocker | Status |
 | --- | --- | --- | --- |
-| 1 | [Lock the authentication model](#1-lock-the-authentication-model) | - | ✅ Done |
-| 2 | [Preserve and audit Shared Key signing](#2-preserve-and-audit-shared-key-signing) | 1 | 🟡 In progress |
-| 3 | [Accept precomputed Storage SAS credentials](#3-accept-precomputed-storage-sas-credentials) | 1 | ✅ Done |
-| 4 | [Build Storage SAS issuance](#4-build-storage-sas-issuance) | 3 | ⬜ Planned |
-| 5 | [Implement Entra OAuth token credentials](#5-implement-entra-oauth-token-credentials) | 1 | ⬜ Planned |
-| 6 | [Build default, hosted, and federated credential flows](#6-build-default-hosted-and-federated-credential-flows) | 5 | ⛔ Blocked |
-| 7 | [Integrate the complete auth portfolio](#7-integrate-the-complete-auth-portfolio) | 2, 4, 5; 6 for credential chains | ⛔ Blocked |
-| 8 | [Validate every advertised auth mode](#8-validate-every-advertised-auth-mode) | New modes from 4-7, when advertised | 🟡 In progress |
+| 1 | [Lock authentication model and completed baseline](#1-lock-authentication-model-and-completed-baseline) | - | ✅ Done |
+| 2 | [Resolve Entra architecture and packaging decisions](#2-resolve-entra-architecture-and-packaging-decisions) | 1 | 🟡 In progress |
+| 3 | [Verify Azure protocol, claims, and host-environment contracts](#3-verify-azure-protocol-claims-and-host-environment-contracts) | 1 | ⬜ Planned |
+| 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ⛔ Blocked |
+| 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | 🟡 In progress |
+| 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ⛔ Blocked |
+| 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⛔ Blocked |
+| 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⛔ Blocked |
+| 9 | [Build Storage SAS issuance and user-delegation SAS](#9-build-storage-sas-issuance-and-user-delegation-sas) | 1 for account/service SAS; 6 and 8 for user-delegation SAS | ⬜ Planned |
+| 10 | [Validate every advertised auth mode against live Azure](#10-validate-every-advertised-auth-mode-against-live-azure) | Newly advertised modes from 4-9 | 🟡 In progress |
 
-## Goal And Scope
+## Goal, Scope, And Baseline
 
-The SDK will offer three practical authentication categories:
+### Authentication Categories
 
-1. **Shared Key request signing**, implemented with HMAC-SHA256, for services
-   such as Azure Storage and Azure App Configuration that expose account or
-   access keys.
-2. **SAS delegation**, where a time-bounded signed token grants narrower access
-   without giving the caller the signing key.
-3. **Microsoft Entra OAuth 2.0 bearer tokens**, acquired through a shared
-   `TokenCredential` contract and authorized by each service, commonly through
-   Azure RBAC.
+The SDK targets three public data-plane authentication offerings:
 
-These are public authentication offerings, not three unrelated cryptographic
-primitives. HMAC is the mechanism under current Shared Key signing and many SAS
-token signatures. SAS is a delegation format and workflow. OAuth 2.0 is the
-token authorization protocol used with Entra.
+1. **Shared Key request signing** (HMAC-SHA256) for services that expose local
+   account or access keys (Azure Storage, Azure App Configuration).
+2. **SAS delegation** for bounded, temporary authority passed without exposing
+   the signing key (Storage account, service, and user-delegation SAS; future
+   messaging SAS modeled separately).
+3. **Microsoft Entra OAuth 2.0 bearer tokens** acquired through a service-neutral
+   `TokenCredential` contract and authorized by each Azure service (typically
+   through Azure RBAC).
 
-For the initial release, "SAS support" means consumption of precomputed
-account/service SAS through the public Storage clients. It does not mean that
-the Perl SDK can issue SAS values. Azure portal, Azure CLI, PowerShell, a
-reference SDK, or a trusted service may issue the token.
+Anonymous access is not a fourth production offering; it remains restricted to
+explicit public-data operations or loopback emulators. Service-specific API keys,
+resource tokens, or proof-of-possession schemes must be evaluated when their
+clients enter scope rather than forced into these categories.
 
-Anonymous access is not a fourth production offering. It remains available
-only where a service explicitly supports public data or where a loopback
-emulator requires it. Future service-specific API keys, resource tokens, or
-proof-of-possession schemes must be evaluated when such a client enters scope;
-they should not be forced into one of these categories inaccurately.
+### Authentication, Authorization, Delegation, And Claims
 
-## Authentication, Authorization, And Delegation
-
-| Concept | Question answered | Examples in this SDK |
+| Concept | Question answered | SDK responsibility |
 | --- | --- | --- |
-| Authentication | Who or what is making the request, or what secret does it possess? | Entra principal, Storage account key, App Configuration access key |
-| Authorization | What may that caller do to this resource? | Azure RBAC role, Shared Key account authority, SAS permissions |
-| Delegation | How can narrower, temporary authority be passed to another caller? | Storage service, account, or user-delegation SAS |
+| Authentication | Who or what is calling, or what secret does it prove? | Acquire Entra access token or sign request with Shared Key |
+| Authorization | What may the caller do on this resource? | Enforced by Azure service (Azure RBAC, account key authority, SAS permissions) |
+| Delegation | How is narrower temporary access granted to another caller? | Consume or issue bounded SAS tokens |
+| OAuth 2.0 access token | Bearer credential authorizing an API call | Sent as `Authorization: Bearer <token>`; treated as opaque by SDK |
+| OIDC ID token / federated assertion | User sign-in claims or external workload proof | Used only during credential acquisition (federated exchange), never sent as data-plane bearer token |
+| Claims challenge (CAE / Conditional Access) | Does Azure require a fresher token or extra claims? | Parse `401` `WWW-Authenticate` `claims` parameter, request new token with `claims`, retry once |
+| Server-side JWT validation | Is an inbound HTTP caller's JWT valid? | Out of scope for data-plane service clients |
 
 ```mermaid
 flowchart LR
     key[Long-lived service key]
-    request[Canonical HTTP request]
     signed[HMAC-signed request]
     sas[SAS token]
-    caller[Delegated caller]
     oidc[External OIDC issuer]
     entra[Microsoft Entra token endpoint]
     bearer[OAuth 2.0 access token]
     service[Azure data-plane service]
 
-    key -->|sign every request| signed
-    request --> signed
+    key -->|per-try signing| signed
     signed --> service
-    key -->|sign bounded delegation| sas
-    sas --> caller
-    caller -->|SAS-bearing request| service
+    key -->|bounded delegation| sas
+    sas -->|query params| service
     oidc -->|federated assertion| entra
-    entra --> bearer
+    entra -->|opaque JWT| bearer
     bearer -->|Authorization: Bearer| service
+    service -.->|401 WWW-Authenticate claims| entra
 ```
 
-## Shared Key And HMAC
+### Completed Initial-Release Baseline
 
-HMAC is a keyed message authentication code. It proves that the sender knew a
-shared secret and that the signed representation was not changed. It does not
-encrypt the request body or hide headers, so TLS is still required.
+The following scope is implemented and confirmed for the first public release
+(maintainer confirmed [initial-release Step 5](../initial-release-roadmap.md#5-validate-against-live-azure)
+on 2026-11-06):
 
-For an abstract request:
+- **Shared Key / HMAC**: Blob, Queue, and Table Shared Key signing policies;
+  App Configuration HMAC-SHA256 signing policy; `SecretString` wrapping; per-try
+  placement after `Retry`.
+- **Precomputed Storage SAS consumption**: Blob, Queue, and Table accept
+  endpoint plus `Azure::SDK::Core::Credential::Sas`, SAS-bearing service URLs,
+  and `SharedAccessSignature` connection strings. Endpoint-bound, HTTPS-enforced
+  outside loopback, idempotent across retries, redacted in diagnostics/errors,
+  emulator-verified and live-Azure-verified for account and service SAS.
+- **Not yet implemented**: Entra token acquisition/refresh/caching, Bearer
+  policy with CAE claims challenges, `DefaultCredential`, client Entra
+  constructors, Storage SAS issuance, stored access policies, and
+  user-delegation SAS.
 
-```text
-content_hash = Base64(SHA256(body_bytes))
-string_to_sign = canonicalize(method, path, query, headers, content_hash)
-signature = Base64(HMAC-SHA256(Base64Decode(secret), string_to_sign))
-```
+### Security Baseline
 
-The client sends the signature and a public key identifier, not the secret.
-The service finds its copy of the secret, independently canonicalizes and signs
-the received request, and accepts it only when the signatures match.
+Every authentication implementation must satisfy these invariants:
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Service
-
-    Client->>Client: Hash exact body bytes
-    Client->>Client: Canonicalize method, URI, and signed headers
-    Client->>Client: HMAC-SHA256 with shared secret
-    Client->>Service: Request + date + key ID + signature
-    Service->>Service: Reject stale timestamp or unknown key ID
-    Service->>Service: Recompute signature from received request
-    alt Signatures match
-        Service-->>Client: Authorized response
-    else Request changed or secret is wrong
-        Service-->>Client: 401 or 403
-    end
-```
-
-Canonicalization is service-specific. Azure Storage Blob/Queue and Table do not
-use identical strings to sign, and App Configuration uses its own
-`HMAC-SHA256` header format. The generic Core credential may hold a key and
-perform HMAC, but each service policy must own its exact canonicalization.
-
-Current implementations are:
-
-- `Azure::SDK::Core::Credential::SharedKey`, which protects the account key and
-  provides HMAC-SHA256 signing.
-- Storage-specific policies for Blob, Queue, and Table request
-  canonicalization.
-- `Azure::SDK::AppConfiguration::Hmac`, which signs the HTTP method, exact
-  encoded path and query, timestamp, host, and body hash.
-- Per-try placement after Retry, so every retry receives a fresh timestamp and
-  signature.
-
-Shared Key is useful for emulator compatibility, bootstrap, and services that
-still require local keys. It has a broad blast radius: anyone holding the key
-can usually mint signatures until the key is rotated. Production guidance
-should prefer Entra managed identity where the service supports it.
-
-## Shared Access Signatures
-
-A SAS is a signed bearer token. The signer chooses a resource scope,
-permissions, protocol restrictions, optional IP restrictions, and validity
-window, then signs those fields. The recipient gets the token, not the signing
-key.
-
-Possession is sufficient to use a SAS. Its signature makes it tamper-evident;
-it does not stop a leaked token from being replayed within its validity and
-scope. SAS values must therefore be treated like passwords: use TLS, redact URL
-queries and headers, keep lifetimes short, grant least privilege, account for
-clock skew, and have a revocation plan.
-
-```mermaid
-sequenceDiagram
-    participant Issuer
-    participant Entra as Microsoft Entra ID
-    participant Client as Delegated client
-    participant Storage as Azure Storage
-
-    opt User-delegation SAS
-        Issuer->>Entra: Acquire OAuth access token
-        Entra-->>Issuer: Short-lived access token
-        Issuer->>Storage: Request user delegation key
-        Storage-->>Issuer: User delegation key
-    end
-    Issuer->>Issuer: Sign resource, permissions, and expiry
-    Issuer-->>Client: SAS URI or token
-    Client->>Storage: Request with SAS query parameters
-    Storage->>Storage: Verify signature, scope, permissions, and time
-    Storage-->>Client: Authorized response
-```
-
-Azure Storage defines three SAS families:
-
-| SAS type | Signing authority | Intended scope | Stored access policy |
-| --- | --- | --- | --- |
-| User delegation SAS | User delegation key obtained with Entra credentials | Delegated Storage resource access | No |
-| Service SAS | Storage account key | One Storage service and its resources | Optional |
-| Account SAS | Storage account key | One or more Storage services, including selected service-level operations | No |
-
-Microsoft recommends user-delegation SAS where supported because the issuer can
-obtain the signing material through Entra instead of possessing the account
-key. The implementation must verify exact service and REST-version support
-before exposing builders for Blob, Queue, or Table; documentation breadth alone
-is not an executable compatibility claim.
-
-Storage transmits SAS as URI query parameters. Service Bus and Event Hubs also
-call their tokens SAS, but their token shape, resource canonicalization, rights,
-renewal behavior, and transport placement are messaging-specific. They require
-a separate authorization-header/AMQP policy when those clients enter scope.
-`Azure::SDK::Core::Credential::Sas`, which appends a query string, must not be
-reused blindly for messaging SAS.
-
-The Core has a bounded, endpoint-bound query credential, and Blob, Queue, and
-Table now accept precomputed SAS through three public input forms. Offline
-tests cover construction, request shaping, retries, and conflicts. Keyless
-children exercise account and service SAS through all three input forms
-against Aspire-managed Azurite, including operation coverage and permission
-denials without credential disclosure. The maintainer confirmed the
-[initial-release live gate](../initial-release-roadmap.md#5-validate-against-live-azure)
-complete on 2026-11-06. That confirmation closes the selected precomputed-SAS
-slice, not SAS issuance, user delegation, or Entra support.
-
-## Entra, OAuth 2.0, And OIDC
-
-Microsoft Entra ID is the identity provider and authorization authority. Azure
-SDK service clients normally use it by acquiring a short-lived OAuth 2.0 access
-token for the service audience, then sending:
-
-```http
-Authorization: Bearer <access-token>
-```
-
-The service validates the token and applies its authorization model, usually
-Azure RBAC. App Configuration, for example, distinguishes data-plane roles such
-as App Configuration Data Reader and App Configuration Data Owner. Storage has
-its own Blob, Queue, and Table data roles.
-
-```mermaid
-sequenceDiagram
-    participant App
-    participant Credential as TokenCredential
-    participant Source as Secret, managed identity, CLI, or OIDC assertion
-    participant Entra as Microsoft Entra ID
-    participant Service as Azure service
-
-    App->>Credential: get_token(service scope)
-    Credential->>Source: Resolve application or user identity
-    Source-->>Credential: Credential material or federated assertion
-    Credential->>Entra: OAuth 2.0 token request
-    Entra-->>Credential: Access token + expiry
-    Credential-->>App: Cached AccessToken
-    App->>Service: Authorization: Bearer access-token
-    Service->>Service: Validate audience, issuer, expiry, and RBAC
-    Service-->>App: Authorized response
-```
-
-OAuth 2.0 and OpenID Connect are related but not interchangeable:
-
-| Protocol or token | Primary purpose | SDK relevance |
-| --- | --- | --- |
-| OAuth 2.0 | Delegated or application authorization to call an API | Azure service clients send access tokens |
-| OpenID Connect | User authentication and sign-in, layered on OAuth 2.0 | Interactive applications can receive ID tokens |
-| OIDC federated assertion | Proof issued by an external identity provider | Workload identity exchanges it with Entra for an Azure access token |
-| ID token | Claims about an authenticated user and sign-in event | Not sent to Azure data-plane clients as their bearer credential |
-| Access token | Authority to call a target resource/audience | Sent to the Azure service |
-
-An AKS workload or GitHub workflow may obtain an OIDC token from its host and
-present that token to Entra as a federated client assertion. Entra then issues
-the OAuth access token consumed by Azure Storage, App Configuration, or another
-service. That makes OIDC part of credential acquisition, not the data-plane
-authorization scheme.
-
-The SDK must treat Azure service access tokens as opaque. A token often looks
-like a JWT, but client code must not depend on decoding it. The service, not the
-SDK client, validates its claims and format.
-
-The target identity package is service-neutral:
-
-- `Azure::Identity::AccessToken` carries protected token text and expiration.
-- `Azure::Identity::TokenCredential` acquires a token for caller-supplied
-  scopes.
-- Environment, client-secret, client-certificate, managed-identity, and
-  workload-identity credentials implement that contract.
-- `DefaultCredential` tries an explicit, documented chain for hosted and local
-  development environments.
-- Service clients own audiences and scopes. Examples include
-  `https://storage.azure.com/.default` and
-  `https://appconfig.azure.com/.default` in public Azure.
-
-## Comparison With Other Azure SDKs
-
-The major Azure App Configuration SDKs expose the same two constructor styles:
-
-| SDK | Access-key path | Entra path |
-| --- | --- | --- |
-| .NET | `ConfigurationClient(connectionString)` | `ConfigurationClient(endpoint, TokenCredential)` |
-| Python | `AzureAppConfigurationClient.from_connection_string(...)` | `AzureAppConfigurationClient(endpoint, credential)` |
-| Java | `ConfigurationClientBuilder.connectionString(...)` | `.endpoint(...).credential(TokenCredential)` |
-| JavaScript | `new AppConfigurationClient(connectionString)` | `new AppConfigurationClient(endpoint, tokenCredential)` |
-
-The connection-string overload hides HMAC signing. The endpoint-plus-credential
-overload delegates token acquisition to the language's Azure Identity package.
-The Perl API should follow this separation rather than asking callers to build
-authorization headers.
-
-Across service families, the practical matrix is:
-
-| Service family | Shared Key or access key | SAS | Entra OAuth 2.0 | Perl direction |
-| --- | --- | --- | --- | --- |
-| Blob, Queue, Table Storage | Yes | Yes | Yes | Support all three; prefer Entra, then user-delegation SAS |
-| App Configuration | HMAC access key | No Storage-style SAS | Yes | Keep HMAC and add `TokenCredential` |
-| Service Bus and Event Hubs | Local shared access policies | Messaging SAS | Yes | Add Entra and messaging-specific SAS with AMQP/HTTP transport |
-| Key Vault | No general data-plane shared key | No | Yes | Entra-only client |
-| Cosmos DB | Account key/resource-token forms vary by API | Service-specific | Supported for eligible APIs | Decide against the exact NoSQL contract in its service phase |
-
-.NET, Python, Java, and JavaScript Storage SDKs all provide Identity integration,
-SAS-bearing client construction, and helpers for generating Storage SAS values.
-Their exact builder/type names differ, but the architectural split is stable:
-credential acquisition belongs in Core/Identity, while service packages own
-canonicalization, scopes, permissions, and SAS resource models.
+- Require HTTPS for every non-loopback authenticated endpoint (Shared Key, SAS,
+  and Bearer tokens). Keep emulator HTTP exceptions explicit and bounded.
+- Store keys, client secrets, certificate passwords, federated assertions,
+  access tokens, delegation keys, and SAS values in `SecretString`.
+- Never log `Authorization`, SAS query parameters, client assertions, or raw
+  token endpoint bodies. Never copy raw token-endpoint error payloads into
+  `Core::Error->body`.
+- Acquire or sign credentials inside the per-try pipeline stage after `Retry`.
+- Disable automatic HTTP redirects (or strip auth headers across origin/scheme
+  changes) so bearer tokens cannot leak to redirect targets.
+- Validate authority hosts, tenants, audiences, and token-file paths; support
+  sovereign clouds without accepting arbitrary token destinations.
+- Use a CSPRNG for security-sensitive nonces (`jti`, state, PKCE); never reuse
+  `Diagnostics`'s non-cryptographic `rand()` request-ID generator.
 
 ## Target Public API Shape
 
-The following is directional, not implemented API:
+The v1 namespace is locked as `Azure::SDK::Identity::*` inside the
+`Azure-SDK` distribution; shared token contracts remain in
+`Azure::SDK::Core`.
 
 ```perl
-# Existing connection-string path: Shared Key or service access key.
-my $configuration = Azure::SDK::AppConfiguration->new(
+# Existing connection-string paths (preserved).
+my $config = Azure::SDK::AppConfiguration->new(
     connection_string => $connection_string,
 );
 
-# Future Entra path.
-my $configuration = Azure::SDK::AppConfiguration->new(
-    endpoint   => $endpoint,
-    credential => Azure::Identity::DefaultCredential->new,
-);
-
-# Initial-release precomputed Storage SAS path.
 my $blobs = Azure::SDK::Storage::Blobs->new(
     endpoint   => $endpoint,
-    credential => Azure::SDK::Core::Credential::Sas->new(
-        token => $sas_token,
-    ),
+    credential => Azure::SDK::Core::Credential::Sas->new(token => $sas_token),
+);
+
+# Target Entra paths (Steps 6-8).
+my $credential = Azure::SDK::Identity::DefaultCredential->new;
+
+my $config_entra = Azure::SDK::AppConfiguration->new(
+    endpoint   => $endpoint,
+    credential => $credential,
+);
+
+my $blobs_entra = Azure::SDK::Storage::Blobs->new(
+    endpoint   => $endpoint,
+    credential => $credential,
 );
 ```
-
-Service-specific builders should return a protected token or SAS URI and use
-typed permissions, resource types, protocol, start, and expiry values. They
-must not accept a free-form hash that silently generates a differently scoped
-signature after a service version changes.
-
-## Security Baseline
-
-- Require TLS for every non-loopback authenticated endpoint.
-- Keep keys, client secrets, access tokens, delegation keys, and SAS values in
-  `SecretString` or an equivalent opaque value.
-- Never log `Authorization`, SAS query parameters, client assertions, or raw
-  token endpoint responses.
-- Acquire or sign credentials inside the per-try pipeline boundary so retries
-  cannot replay stale dates or expired tokens.
-- Cache OAuth access tokens until a documented expiry skew; serialize refresh
-  so concurrent callers do not stampede the token endpoint.
-- Validate authority hosts, audiences, tenants, endpoints, and redirect URIs;
-  support sovereign cloud configuration without accepting arbitrary token
-  destinations.
-- Give SAS tokens the narrowest resource, permissions, protocol, and lifetime;
-  support stored access policies only where the service contract does.
-- Keep emulator exceptions explicit and loopback-only. Emulator acceptance
-  never proves a production authentication mode.
 
 ## Alternatives And Decisions
 
 | Topic | Preferred approach | Alternative | Tradeoff or rejection reason |
 | --- | --- | --- | --- |
-| Initial-release SAS scope | Consume independently generated account/service SAS | Build SAS issuance and user delegation before release | Consumption supplies a second Storage auth option without coupling release to Entra or new signing APIs |
-| Production default | Entra managed/workload identity | Shared Key connection string | Entra offers short-lived tokens, RBAC, and identity-level auditability |
-| Delegated Storage access | User-delegation SAS where verified | Account-key service/account SAS | Account-key SAS requires possession of a broader long-lived key |
-| Existing key compatibility | Retain service-specific Shared Key/HMAC | Remove local-key auth after Entra lands | Emulators, migration, and supported Azure contracts still require it |
-| Identity API | Shared `TokenCredential` and `AccessToken` | Service-specific login methods | One identity implementation avoids divergent caching and refresh rules |
-| SAS builders | Typed, service-owned builders | One generic string/hash builder | SAS canonicalization, permissions, and resource fields differ by service |
-| Messaging SAS | Dedicated Service Bus/Event Hubs policy | Reuse query-only Core SAS | Messaging uses a different token contract and transport placement |
-| OIDC positioning | Credential source for federation and sign-in | Call all Entra auth OIDC | Azure data-plane clients consume OAuth access tokens, not ID tokens |
+| Delivery order | Decisions and protocol research first, then Core bug fixes, then Entra, decoupling Entra retrofit from SAS issuance | Block Entra client retrofit on SAS issuance and Shared Key HTTP hardening | Entra retrofit has no technical dependency on SAS builders; only user-delegation SAS requires both |
+| Identity namespace | `Azure::SDK::Identity::*` inside the `Azure-SDK` distribution; shared token contracts remain in `Azure::SDK::Core` | Top-level `Azure::Identity::*` in a separate CPAN distribution | The selected layout matches the repository's one-distribution baseline and avoids PAUSE namespace claims plus split-release overhead; revisit only if independent Identity release demand materializes |
+| Token contract | Separate Core `TokenCredential->get_token($context)` with `TokenRequestContext` + `AccessToken`; retain `token_type` while the v1 policy accepts Bearer only | Python-style direct keywords, or overload `Azure::SDK::Core::Credential->apply($request)` | A request object is extensible and normalizable like .NET; `apply` cannot accept service-owned scopes or drive CAE. Python's standard policy is Bearer-only, while .NET's richer token model supports PoP; v1 records the scheme without claiming unimplemented PoP support. |
+| Claims & CAE | Support `401` `WWW-Authenticate` `claims` challenge with single cache-bypass retry | Ignore `WWW-Authenticate` and fail on every `401` | Enterprise Entra tenants with CAE/Conditional Access fail valid tokens when claims step-up is requested |
+| Concurrency & caching | Per-credential in-memory cache with normalized context key, `refresh_on`/5-minute expiry skew, and `$$` PID invalidation | Policy-only cache; mutex/shared cache; persistent disk cache; mirrored Python/.NET multi-layer cache in v1 | Provider-owned caching is .NET-like and can sit behind stable `get_token`; Python's 5-minute policy skew is adopted. Extra policy/MSAL-style/persistent layers add little v1 functionality and may be added later without changing callers. Perl 5.42 sync `class` objects are not safely ithread-shareable; disk caches expand secret-at-rest risk. |
+| Certificate crypto | Defer `ClientCertificateCredential` from initial Entra slice, then evaluate existing `Net::SSLeay` vs `CryptX` + PKCS#12 | Require `CryptX` up front for all Entra credentials | `CryptX` does not parse PKCS#12 (`.pfx`) and adds XS build weight, whereas `ClientSecret` and `WorkloadIdentity` need zero new XS dependencies |
+| Managed Identity scope | Implement explicit host subset first (IMDS + App Service/Functions/ACA), add Arc/Service Fabric only with dedicated security tests | Claim universal Managed Identity from IMDS alone | Five+ Azure host protocols differ in headers, TLS, retries, and local-file challenges; Arc requires strict file-path allowlisting |
+| CLI subprocess on Windows | Explicit Win32 `.cmd`/arg-safety + bounded timeout contract, or opt-in/explicitly tested Win32 support | Naive `open '-|', 'az', ...` + `alarm` | On Windows `az` is `az.cmd`; `cmd.exe` metacharacter quoting and non-interruptible pipes break naive POSIX patterns |
+| Emulator vs live validation | Offline mock Entra/IMDS servers + live Azure RBAC gates; optional Azurite HTTPS `--oauth basic` smoke check | Rely on Azurite or App Config emulator for Entra claims | Azurite does minimal JWT checks without Entra signatures/RBAC; App Config emulator performs no auth |
 
-## 1. Lock The Authentication Model
+## 1. Lock Authentication Model And Completed Baseline
 
-Outcome: contributors and users share one precise vocabulary and support
-matrix before public constructors multiply.
+Outcome: contributors share one exact vocabulary across Shared Key, SAS, Entra
+OAuth 2.0, OIDC assertions, and CAE claims challenges, and completed release
+evidence is preserved without overclaiming unimplemented modes.
 
-- [x] Define Shared Key signing, SAS delegation, Entra OAuth, and OIDC roles.
-- [x] Establish Entra as the preferred production default where supported.
-- [x] Keep service-specific signing and scopes outside generic credentials.
-- [x] Record current .NET, Python, Java, and JavaScript App Configuration shapes.
-- [x] Identify Storage and messaging as distinct SAS families.
-- [x] Link the implementation track to Phases 13-15 and the deferred register.
+Affected files and components: `docs/plans/auth-roadmap.md`,
+`docs/guides/current-auth-options.md`, `docs/plans/delayed-implementation-features.md`,
+and `docs/initial-release-roadmap.md`.
 
-Validation: Markdown links and diagrams render, and the service matrix agrees
-with current official Azure authentication documentation.
+- [x] Separate Shared Key/HMAC, SAS delegation, Entra OAuth 2.0 access tokens,
+  and OIDC federated assertions.
+- [x] Establish Entra managed/workload identity as the preferred production
+  default where supported, while preserving local-key compatibility.
+- [x] Keep service-specific canonicalization, scopes, and SAS resource models
+  outside generic credentials.
+- [x] Separate Storage query SAS from future Service Bus/Event Hubs messaging
+  SAS.
+- [x] Deliver and confirm the initial-release baseline: Shared Key/HMAC plus
+  precomputed Storage account/service SAS consumption (maintainer-confirmed
+  live gate on 2026-11-06).
 
-Gate: every new credential proposal can be classified without treating HMAC,
-SAS, OAuth, and OIDC as interchangeable names.
+Constraints: never treat emulator acceptance as live Azure auth proof; never
+claim SAS issuance, user-delegation SAS, or Entra support until their own live
+gates pass.
 
-[Back to roadmap overview](#roadmap-overview)
+Alternatives: combining all auth schemes under one generic credential interface
+was rejected because Shared Key canonicalization, SAS query binding, and OAuth
+token/challenge lifecycles have incompatible invariants.
 
-## 2. Preserve And Audit Shared Key Signing
+Focused validation: cross-document link check and agreement with shipped client
+constructors in `src/lib/Azure/SDK/`.
 
-Outcome: existing Storage and App Configuration key paths remain correct while
-new credentials are added beside them.
-
-- [x] Protect generic Storage account keys with `SecretString`.
-- [x] Keep Blob, Queue, Table, and App Configuration canonicalization in their
-  service policies.
-- [x] Re-sign every retry after Retry mutates request timing.
-- [ ] Reject remote plaintext Shared Key endpoints while retaining support for
-  Aspire-managed emulator hostnames; App Configuration HMAC and Storage SAS
-  already reject remote HTTP targets. Continue redacting authorization material.
-- [x] Add live-Azure Shared Key regression gates for every current client,
-  completed through the maintainer-confirmed initial-release live gate.
-- [x] Document primary/secondary key rotation without client downtime when
-  consumers can be switched and clients recreated before rotating the old key.
-- [x] Keep Shared Key Lite outside v1: existing service policies implement
-  Shared Key only; add Lite only with separate canonicalization and live tests.
-
-Focused validation: known signature fixtures, retry-time clock changes, encoded
-path/query cases, body mutation, wrong-key failures, and live Azure round trips.
-
-Audit finding (reconfirmed 2026-11-06): Storage Shared Key connection-string parsers still
-accept explicitly configured remote HTTP endpoints, including a standard
-account form with `DefaultEndpointsProtocol=http`. Tests also cover non-loopback
-container hostnames used by emulators. A loopback-only restriction would break
-those resources. Require an explicit emulator opt-in bound to the intended
-endpoint before enforcing HTTPS for Shared Key; until then, never use remote
-HTTP for production. Rotation uses Azure Storage's two active keys: switch
-all clients and renew affected SAS values before invalidating the old key.
-
-Status: 🟡 In progress. Constructor-only probes still accept remote HTTP for
-Blob, Queue, and Table; no Azure requests were made during this audit. Preserve
-the explicit emulator-hostname exception design rather than declaring this
-hardening task complete from successful HTTPS live tests.
-
-Gate: current clients pass offline canonicalization tests and Phase 14 live
-Shared Key tests after all constructor changes.
+Gate: met. Subsequent research and decision steps start from this baseline.
 
 [Back to roadmap overview](#roadmap-overview)
 
-## 3. Accept Precomputed Storage SAS Credentials
+## 2. Resolve Entra Architecture And Packaging Decisions
 
-Outcome: Blob, Queue, and Table clients can consume SAS-bearing URLs,
-credentials, and supported connection strings without receiving account keys.
-This step is required for the initial public release.
+Outcome: every architectural fork that would cause rework across Core, Identity,
+and service clients is settled in writing before implementation begins.
 
-- [x] Select precomputed account/service SAS consumption as the
-  initial-release scope; defer SAS issuance and user-delegation claims.
-- [x] Replace ad hoc SAS query merging with structured `URI` parsing and
-  reassembly while preserving encoded service values.
-- [x] Reject duplicate, malformed, oversized, fragmented, cross-origin, and
-  insecure remote SAS targets.
-- [x] Accept `SharedAccessSignature` Storage connection strings where valid.
-- [x] Add endpoint-plus-`Credential::Sas` constructors to Blob, Queue, and
-  Table without breaking account-key constructors.
-- [x] Accept SAS-bearing Blob, Queue, and Table URLs through the same normalized
-  internal representation.
-- [x] Ensure retries apply a precomputed SAS idempotently.
-- [x] Redact every SAS field from diagnostics, exceptions, command output, and
-  fixtures.
-- [x] Reject expired, tampered, wrong-service, and insufficient-permission
-  account SAS against Aspire-managed Azurite in keyless child processes.
-- [x] Reject future-start and HTTPS-only account SAS on loopback HTTP against
-  Aspire-managed Azurite for Blob, Queue, and Table.
-- [x] Validate signed IP restrictions against live Azure; Azurite accepted a
-  valid account SAS scoped to the wrong IP. Test clock-skew boundaries and
-  service-SAS failures separately.
-- [x] Use Aspire-managed Azurite to run each public Storage client with only a
-  precomputed SAS; use Shared Key solely in a separate setup/cleanup process.
-- [x] Live-test independently generated account and service SAS values for
-  Blob, Queue, and Table, including every advertised input form and one
-  cross-consumption check with a reference SDK.
+Status: 🟡 In progress. Gates 2.1-2.3 are closed; four contract decisions remain open.
 
-Alternative: accepting only complete SAS URLs is smaller, but it prevents a
-consistent endpoint-plus-credential API and makes safe endpoint reuse harder.
-Support both complete URLs and explicit credentials through one normalized
-internal representation.
+Affected files and components: `Makefile.PL`, `cpanfile`,
+`docs/plans/03-identity-credentials.md`, `docs/plans/04-default-credential-chain.md`,
+and `docs/plans/auth-roadmap.md`.
 
-Historical emulator status (2026-09-25): all three Storage clients accept the three input
-forms, and Core retries reapply bound SAS without duplicating query fields.
-Aspire-managed Azurite accepts a test-issued read-only account SAS for a Blob
-download, Queue peek, and Table entity read in keyless child processes; it
-rejects writes in each child. Expired, tampered, and wrong-service tokens are
-also rejected by each service. Signed-IP and clock-skew cases, independently
-generated service SAS, and the live-Azure matrix remain open before Step 3 can
-close. A full-permission account SAS now completes every public Blob, Queue,
-and Table operation through all three inputs in keyless children.
+- [x] Decide Identity namespace and distribution layout:
+  `Azure::SDK::Identity::*` inside `Azure-SDK` (matching the repo baseline in
+  [`roadmap.md`](roadmap.md)); reject top-level `Azure::Identity::*` as a v1
+  separate CPAN distribution because it adds PAUSE namespace and split-release
+  coordination before independent demand exists. Keep shared token contracts in
+  `Azure::SDK::Core`, mirroring Python/.NET's `azure.core` / `Azure.Core`
+  boundary without forcing their packaging split immediately.
+- [x] Lock the `TokenCredential`, `AccessToken`, and `TokenRequestContext`
+  contract (`scopes`, optional `claims`, optional `tenant_id`, expiry timestamp
+  as UTC epoch, `SecretString`-wrapped token) as a distinct interface from
+  `Azure::SDK::Core::Credential`. Use
+  `Azure::SDK::Core::TokenCredential->get_token($context)`, an explicit
+  `Azure::SDK::Core::TokenRequestContext`, and a Core
+  `AccessToken` carrying `token`, `expires_on`, optional `refresh_on`, and
+  `token_type` (default `Bearer`). Reject non-Bearer token types in the v1
+  Bearer policy rather than pretending that arbitrary schemes are supported.
+- [x] Lock Perl runtime caching semantics: per-instance in-memory cache keyed by
+  normalized `(tenant, scopes, claims)` with documented refresh skew (for
+  example 5 minutes), explicit `$$` PID check to invalidate inherited cache
+  after `fork()`, and no fake thread locks; document how a future async runtime
+  will extend it without breaking sync callers. Honor `refresh_on` before the
+  fallback 5-minute `expires_on` window; do not use stale tokens after the
+  selected threshold. Start with one provider-owned layer because no Perl
+  MSAL/persistent-cache library is in scope. The Bearer policy, a shared-cache
+  adapter, or explicit persistent cache may be added behind `get_token` later
+  without changing callers; persistence must never become implicit.
+- [ ] Decide initial Entra v1 credential slice: confirm starting with
+  zero-new-XS-dependency providers (`ClientSecretCredential`,
+  `WorkloadIdentityCredential`, `EnvironmentCredential`, selected
+  `ManagedIdentityCredential` hosts, CLI credentials) and explicitly decide
+  whether `ClientCertificateCredential` ships in v1 or post-v1.
+- [ ] If `ClientCertificateCredential` is in scope, decide crypto backend:
+  reuse already-required `Net::SSLeay` (OpenSSL X.509/PKCS#12/RSA/CSPRNG)
+  versus adding `CryptX` plus a PKCS#12 parser, verified on Windows and Linux.
+- [ ] Define `ClientOptions->credential` versus service-constructor `credential`
+  precedence/rejection rules so no client silently ignores a supplied credential.
+- [ ] Define identity error taxonomy: separate `CredentialUnavailableError`
+  (chain continues), `TransientAuthenticationError` (retriable inside identity
+  pipeline), and `AuthenticationFailedError` (terminal, fail-fast in chain).
 
-Service SAS status (2026-09-25): test-issued container-, queue-, and
-table-scoped service SAS values complete Blob upload/download/properties/list/
-delete, Queue properties/send/peek/receive/update/delete, and Table
-insert/get/replace/merge/query/delete through all three inputs against
-Azurite. Read-only writes, wrong-resource, tampered, and expired tokens, plus
-container creation, queue listing, and table listing are denied. Azurite
-rejects Table transactions under a table service SAS (INT-016); live Azure owns
-that claim.
-Azurite also rejects SAS values starting in the future and HTTPS-only tokens
-sent over HTTP. It did not enforce a signed IP restriction in a focused Table
-probe; no Azure IP-enforcement claim follows from emulator behavior.
+Constraints: preserve Perl 5.42+ compatibility, minimal CPAN installation
+friction on Windows/Linux/macOS, and strict secret redaction across all error
+and token objects.
 
-Disclosure audit (2026-09-25): construction failures for all three services
-and input forms omit SAS values, and retried denials keep diagnostics and
-`Core::Error` views free of the signature offline. The Azurite children now
-capture diagnostics and assert that denied write, expired, tampered,
-wrong-service, future-start, and HTTPS-only errors never contain the signature.
-The Aspire log sanitizer redacts SAS query fields, and repository fixtures
-contain only synthetic signatures. Callers remain responsible for their own
-inputs: `Carp::Verbose` backtraces and custom transports can expose constructor
-arguments or request URLs. Live Azure error bodies are rechecked in Step 8.
+Alternatives: implementing `ClientCertificateCredential` first with `CryptX`
+was weighed against shipping zero-new-XS credentials first; deferring or using
+existing `Net::SSLeay` avoids blocking Entra on Windows XS packaging and missing
+PKCS#12 support in `CryptX`.
 
-Gate: all three Storage clients complete their existing operations through
-endpoint-plus-token, SAS-bearing URL, and `SharedAccessSignature` connection
-string inputs against Aspire-managed Azurite; independently generated account
-and service SAS values pass the initial-release live-Azure matrix; and expired,
-tampered, wrong-service, insufficient-permission, and disclosure tests fail
-safely without Shared Key fallback.
+Focused validation: design review checklist confirming every item above has one
+recorded decision in `03-identity-credentials.md`, `04-default-credential-chain.md`,
+and this roadmap with no unresolved "TBD" choices.
 
-Gate status: ✅ Done, from the maintainer's 2026-11-06 confirmation of
-[initial-release Step 5](../initial-release-roadmap.md#5-validate-against-live-azure),
-including independently generated account/service SAS, all three input forms,
-reference-SDK cross-consumption, signed-IP and clock-skew checks, and teardown.
-The dated observations above preserve intermediate emulator findings, not
-current blockers. This audit adds no Azure run or assertion-count claim.
+Gate: all seven decisions recorded with chosen option and rejection rationale;
+Steps 4 and 6 may begin once Step 3 also closes.
 
 [Back to roadmap overview](#roadmap-overview)
 
-## 4. Build Storage SAS Issuance
+## 3. Verify Azure Protocol, Claims, And Host-Environment Contracts
 
-Outcome: callers can create least-privilege Storage delegations without
-reimplementing strings to sign.
+Outcome: exact wire contracts for Entra token acquisition, Azure service Bearer
+requests, CAE claims challenges, Managed Identity hosts, CLI tools, and
+user-delegation SAS are verified against official Microsoft docs and reference
+SDKs before writing code.
 
-This step is post-initial-release work. It is not required to consume a SAS
-created by Azure portal, Azure CLI, PowerShell, another SDK, or a trusted issuer.
+Affected files and components: `docs/plans/auth-roadmap.md`,
+`docs/plans/03-identity-credentials.md`, `docs/plans/04-default-credential-chain.md`,
+and test fixtures under `tests/fixtures/`.
 
-- [ ] Verify exact REST versions and reference-SDK behavior for Blob, Queue,
-  and Table before fixing the public model.
-- [ ] Add typed service SAS builders with service-specific resource and
-  permission types.
-- [ ] Add a typed account SAS builder spanning only selected services,
-  resource types, permissions, protocols, and times.
-- [ ] Add stored access policy CRUD where a service SAS supports it.
-- [ ] Bound token and policy sizes and validate times, protocol, IP, identifier,
-  and permission ordering before signing.
-- [ ] Return protected SAS tokens/URIs whose stringification is redacted.
-- [ ] Cross-check deterministic signatures against .NET, Python, Java, or
-  JavaScript fixtures for the same inputs.
+- [ ] Verify Storage Bearer REST requirements across Blob, Queue, and Table:
+  exact required headers (`Authorization: Bearer`, `x-ms-date` refreshed per
+  try, `x-ms-version >= 2017-11-09` for Blob/Queue and `>= 2020-12-06` for
+  Table), scope (`https://storage.azure.com/.default` across public and
+  sovereign clouds, authority host changes per cloud), and data-plane RBAC roles.
+- [ ] Verify App Configuration Bearer REST requirements: supported audiences
+  (`https://appconfig.azure.com/.default`, per-store
+  `https://<store>.azconfig.io/.default`, sovereign cloud equivalents),
+  `WWW-Authenticate` challenge format, and compatibility with pinned API
+  versions (`1.0` and `2023-10-01`).
+- [ ] Verify `401` `WWW-Authenticate` Bearer challenge parsing rules:
+  Continuous Access Evaluation `claims="<base64-json>"` decoding, multi-tenant
+  `authorization_uri` tenant extraction, error codes (`insufficient_claims`,
+  `invalid_token`), and single-retry loop guard.
+- [ ] Verify Entra OAuth 2.0 `/oauth2/v2.0/token` request and response schemas:
+  form-encoded grant types (`client_credentials`, `client_assertion` JWT-bearer),
+  `expires_in` / `refresh_in` (proactive refresh), RFC 6749 error payloads
+  (`error`, `error_description`, `error_codes`, `correlation_id`), and sovereign
+  authority hosts (`login.microsoftonline.com`, `login.microsoftonline.us`,
+  `login.chinacloudapi.cn`).
+- [ ] Verify Managed Identity wire protocols and choose v1 host subset:
+  - IMDS (`http://169.254.169.254/metadata/identity/oauth2/token`,
+    `Metadata: true`, `api-version=2018-02-01`, v1 `resource` parameter stripping
+    `/.default`, retry on `404`/`410`/`429`/`5xx`, bypass HTTP proxy);
+  - App Service / Azure Functions / Container Apps (`IDENTITY_ENDPOINT` +
+    `IDENTITY_HEADER`, `X-IDENTITY-HEADER`, `api-version=2019-08-01`);
+  - Azure Arc (`IMDS_ENDPOINT`/`IDENTITY_ENDPOINT`, 2-step `WWW-Authenticate`
+    local `.key` file read with strict directory allowlist);
+  - Cloud Shell / Service Fabric (mark deferred unless selected).
+- [ ] Verify Workload Identity (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+  `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_AUTHORITY_HOST`): projected token file
+  re-read on refresh, max file size cap, and symlink handling.
+- [ ] Verify `az` (`AzureCliCredential`) and `azd` (`AzureDeveloperCliCredential`)
+  invocations across POSIX and Windows (`MSWin32`): `.cmd` batch resolution,
+  argument-injection prevention without shell interpolation, bounded execution
+  timeout and stdout/stderr caps, and `expires_on` epoch parsing (avoiding
+  timezone-less `expiresOn` pitfalls).
+- [ ] Verify Storage User-Delegation SAS contract per service: confirm exact
+  REST versions for Blob and Queue (and confirm Table Storage has no Get User
+  Delegation Key API so Table is not falsely promised).
 
-Alternative: a universal builder would reduce type count but create one broad
-bag of fields whose validity changes by service. Prefer small service-owned
-builders over a generic cryptographic API.
+Constraints: verify against primary Microsoft Learn specifications and at least
+one official Azure SDK (.NET, Python, or Rust), never from emulator behavior.
 
-Gate: service and account SAS values generated by Perl are accepted by Azure,
-and equivalent reference-SDK tokens authorize the same Perl client operations.
+Alternatives: discovering protocol quirks during implementation creates churn
+across transport, retry, and client code; capturing wire fixtures up front keeps
+Steps 4, 6, and 7 deterministic.
 
-[Back to roadmap overview](#roadmap-overview)
+Focused validation: recorded protocol table and synthetic wire fixtures covering
+valid tokens, RFC 6749 errors, `WWW-Authenticate` CAE claims challenges, IMDS
+`404`/`410` retries, and `az` JSON output.
 
-## 5. Implement Entra OAuth Token Credentials
-
-Outcome: one service-neutral identity layer acquires, protects, caches, and
-refreshes Entra access tokens.
-
-- [ ] Implement `Azure::Identity::AccessToken` and `TokenCredential`.
-- [ ] Add a Core Bearer policy with scope input, expiry skew, refresh, and
-  per-try placement.
-- [ ] Implement environment, client-secret, client-certificate,
-  managed-identity, and workload-identity credentials accepted for v1.
-- [ ] Keep tenant, authority host, cloud, and client configuration independent
-  from service endpoint configuration.
-- [ ] Normalize transient token endpoint failures separately from unavailable
-  credentials and terminal authentication failures.
-- [ ] Protect acquired tokens, client secrets, certificate passwords, and
-  assertions from logs, dumps, exceptions, and serialization.
-
-Alternative: accepting a static bearer string already works as a low-level Core
-primitive, but it cannot refresh or express an Azure Identity contract. Keep it
-for tests and externally managed tokens, not as the primary Entra API.
-
-Gate: deterministic tests cover token acquisition, caching, expiry skew,
-refresh, authority selection, sovereign clouds, retry ordering, and redaction.
-
-[Back to roadmap overview](#roadmap-overview)
-
-## 6. Build Default, Hosted, And Federated Credential Flows
-
-Outcome: the same service-client code works in local development, Azure hosts,
-and federated CI/Kubernetes environments.
-
-Status: ⛔ Blocked on Step 5's token contract and credential implementations.
-The technical chain design belongs in [plan 04](04-default-credential-chain.md).
-
-- [ ] Implement `DefaultCredential` with explicit Environment, Workload
-  Identity, Managed Identity, Azure CLI, and Azure Developer CLI ordering.
-- [ ] Add provider exclusions and deterministic continue-versus-stop rules.
-- [ ] Fail fast when a configured hosted credential is broken; continue across
-  unavailable developer-tool credentials.
-- [ ] Exchange external OIDC assertions through workload identity without
-  exposing the assertion or calling it an Azure service access token.
-- [ ] Produce one redacted aggregate failure when every provider is unavailable.
-- [ ] Keep device-code, authorization-code, on-behalf-of, and browser
-  credentials post-v1 unless a delegated-user scenario makes one necessary.
-
-Alternative: copying every .NET/Python IDE provider would maximize method-count
-parity but add platform coupling before a Perl consumer needs it. Start with
-portable hosted, environment, and CLI providers.
-
-Gate: tests prove chain ordering and failure behavior, then one workload
-identity or managed identity flow obtains a live token without a stored client
-secret.
+Gate: every wire contract above is documented with exact headers, status codes,
+and selected v1 host/service scope.
 
 [Back to roadmap overview](#roadmap-overview)
 
-## 7. Integrate The Complete Auth Portfolio
+## 4. Fix Core Transport, TLS, Header, And Error Prerequisites
 
-Outcome: every eligible service exposes consistent constructor choices while
-retaining service-specific authorization rules.
+Outcome: existing Core and service-client defects that would cause insecure or
+broken Entra authentication are fixed and regression-tested before any identity
+provider is built.
 
-Status: ⛔ Blocked for the complete portfolio on Shared Key hardening, SAS
-issuance, and Entra foundations in Steps 2, 4, and 5; chain support also needs
-Step 6. Existing Shared Key/precomputed-SAS constructors are already implemented.
+Status: ⛔ Blocked on Steps 2 and 3.
 
-- [ ] Retrofit Blob, Queue, and Table with Shared Key, precomputed SAS, and
-  Entra constructors.
-- [ ] Retrofit App Configuration with endpoint-plus-`TokenCredential` while
-  retaining its HMAC connection-string path; do not advertise Storage SAS.
-- [ ] Implement user-delegation SAS after both Entra and Storage SAS builders
-  exist, for each service whose verified contract supports it.
-- [ ] Add App Configuration and Storage audiences/scopes as service options,
-  including sovereign cloud values.
-- [ ] When Service Bus and Event Hubs enter scope, implement their renewable
-  authorization-header/AMQP SAS policy separately from Storage query SAS.
-- [ ] Register Cosmos DB and every later service with an explicit supported,
-  unsupported, or deferred result for all three offerings.
-- [ ] Update examples and POD to prefer managed/workload identity in
-  production and use keys only for explicit compatibility scenarios.
+Affected files and components:
+`src/lib/Azure/SDK/Core/Credential/StaticToken.pm`,
+`src/lib/Azure/SDK/AppConfiguration/Uri.pm`,
+`src/lib/Azure/SDK/Core/Transport/Default.pm`,
+`src/lib/Azure/SDK/Core/ClientOptions.pm`,
+`src/lib/Azure/SDK/Core/Policy/Retry.pm`,
+`src/lib/Azure/SDK/Core.pm`,
+`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
+`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/SharedKey.pm`,
+and unit tests under `tests/unit/`.
 
-Public constructors must reject ambiguous combinations such as connection
-string plus endpoint, Shared Key plus SAS, or a token credential without a
-service endpoint.
+- [ ] **Fix `StaticToken` plaintext leak**: enforce HTTPS for all non-loopback
+  request URLs in `Azure::SDK::Core::Credential::StaticToken->apply` (matching
+  `Credential::Sas` and the Security Baseline).
+- [ ] **Fix `AppConfiguration::Uri` missing scheme validation**: reject
+  non-`http`/`https` schemes and non-loopback `http://` endpoints in
+  `Azure::SDK::AppConfiguration::Uri` itself, not only in `ConnectionString`, so
+  future `endpoint => ..., credential => ...` construction cannot bypass TLS.
+- [ ] **Fix `Transport::Default` redirect and proxy hazards**:
+  - Set `max_redirect => 0` (or explicitly strip `Authorization` on cross-origin
+    or HTTPS→HTTP redirects) in `HTTP::Tiny` so bearer tokens cannot leak via
+    automatic redirects;
+  - Support an explicit no-proxy transport option (`proxy => undef`) required
+    for link-local IMDS requests (`169.254.169.254`).
+- [ ] **Fix missing Storage `x-ms-date` outside Shared Key**: extract or add a
+  per-try Storage UTC date header policy so Blob, Queue, and Table requests set
+  a fresh `x-ms-date` on every retry even when Shared Key signing is not active.
+- [ ] **Fix silent `ClientOptions->credential` drop**: fail fast with a clear
+  error when a service client receives a conflicting or unsupported credential
+  via `ClientOptions` instead of silently discarding it.
+- [ ] **Prepare Core error/retry boundaries for Identity**: ensure Identity
+  token acquisition uses its own RFC 6749 error parser and retry policy (never
+  routing raw token-endpoint bodies through `Core::_raise_error`, and respecting
+  that `Policy::Retry` treats `Core::Error` as terminal and does not retry
+  `401`).
 
-Gate: the back-application matrix, constructor tests, examples, POD, and service
-policies agree for every implemented client.
+Constraints: preserve 100% backward compatibility for existing Shared Key,
+precomputed SAS, and Aspire loopback emulator paths.
+
+Alternatives: patching these defects inline while building `DefaultCredential`
+mixes security fixes with new feature risk; landing them first gives clean,
+isolated regression coverage.
+
+Focused validation: unit tests proving `StaticToken` rejects remote `http://`,
+`AppConfiguration::Uri` rejects remote `http://` and non-HTTP schemes,
+`Transport::Default` never leaks `Authorization` across redirects and honors
+no-proxy mode, Storage requests refresh `x-ms-date` per try without Shared Key,
+and conflicting `ClientOptions` credentials throw instead of being ignored.
+
+Gate: all prerequisite bug-fix unit tests and existing offline/emulator suites
+pass with zero regressions.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 5. Harden Shared Key Remote-HTTP Enforcement
+
+Outcome: Storage Shared Key connection strings reject remote plaintext HTTP
+endpoints while preserving explicit opt-in support for Aspire-managed container
+emulator hostnames.
+
+Status: 🟡 In progress. Independent of Entra work; does not block Steps 6-8.
+
+Affected files and components:
+`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/ConnectionString.pm`,
+`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/Uri.pm`,
+Aspire test helpers, and unit tests.
+
+- [x] Protect Storage account keys with `SecretString` and re-sign every retry.
+- [x] Document two-key rotation workflow and keep Shared Key Lite out of v1.
+- [x] Pass initial-release live Shared Key regression gates for Storage and App
+  Configuration (confirmed 2026-11-06).
+- [ ] Design and add an explicit, endpoint-bound emulator HTTP opt-in so
+  non-loopback container hostnames used by Aspire emulators continue working.
+- [ ] Reject remote plaintext `http://` and `DefaultEndpointsProtocol=http` in
+  Blob, Queue, and Table Shared Key parsers when the explicit emulator opt-in is
+  absent.
+- [ ] Update emulator tests and `current-auth-options.md` to reflect enforced
+  HTTPS defaults.
+
+Constraints: must not break Aspire container-networked Azurite runs; must never
+relax HTTPS enforcement for remote production endpoints.
+
+Alternatives: a strict loopback-only check breaks Docker/Aspire container
+hostnames; leaving remote HTTP open forever violates the Security Baseline. An
+explicit endpoint-bound opt-in resolves both.
+
+Focused validation: unit tests rejecting remote `http://` and
+`DefaultEndpointsProtocol=http` by default, accepting loopback HTTP and
+explicitly opted-in emulator hosts, plus Aspire Azurite integration pass.
+
+Gate: Blob, Queue, and Table Shared Key constructors reject unopted remote HTTP
+and all unit + Aspire Azurite tests pass.
 
 [Back to roadmap overview](#roadmap-overview)
 
-## 8. Validate Every Advertised Auth Mode
+## 6. Build Core Bearer Policy And Token Credential Foundation
 
-Outcome: authentication claims are based on executable Azure evidence rather
-than local cryptographic self-consistency.
+Outcome: one service-neutral identity foundation acquires, protects, caches,
+refreshes, and applies Entra OAuth 2.0 access tokens, including `401` CAE claims
+challenges.
 
-- [x] Run Shared Key regression tests for Storage and App Configuration in
-  the confirmed initial-release campaign.
-- [x] Run precomputed SAS tests for Blob, Queue, and Table in that campaign.
-- [ ] Generate and consume service, account, and user-delegation SAS values for
-  every supported service/resource combination selected for v1.
-- [ ] Run an accepted Entra credential flow against every eligible client.
-- [x] Cross-consume precomputed SAS values with at least one reference SDK per Storage
-  service.
-- [x] Prove precomputed-SAS expiry, tampering, wrong-service, permission,
-  signed-IP, clock-skew, and disclosure behavior for the selected release scope.
-- [ ] Prove wrong audience, expired Entra token, insufficient RBAC, and
-  rotated-key failures when those regression scenarios enter scope.
-- [x] Delete disposable resources and remove local credentials for the
-  confirmed initial-release campaign.
+Status: ⛔ Blocked on Steps 2, 3, and 4.
 
-Status: 🟡 In progress. Current release-mode evidence is complete by maintainer
-confirmation; future issuance, Entra, and retrofit validation remains open.
-Every later campaign must repeat disposal and credential removal.
+Affected files and components: new identity package modules (namespace chosen in
+Step 2), `src/lib/Azure/SDK/Core/Policy/BearerToken.pm` (or equivalent),
+`src/lib/Azure/SDK/Core/ClientOptions.pm`, and `tests/unit/`.
 
-Local emulators may test parsing, ordering, and supported auth behavior, but
-Phase 14 live-Azure gates own production proof. Phase 15 publication remains
-blocked until every advertised mode has evidence or an explicit deferral.
+- [ ] Implement `AccessToken` (`SecretString` token, UTC `expires_on`, optional
+  `refresh_on`), `TokenRequestContext` (`scopes`, `claims`, `tenant_id`), and
+  base `TokenCredential` contract.
+- [ ] Implement Core `BearerToken` per-try policy:
+  - Refuse non-HTTPS remote URLs before calling `get_token` or sending headers;
+  - Acquire token for service-owned scopes on every try (relying on credential
+    cache and expiry skew);
+  - Handle `401` `WWW-Authenticate: Bearer` challenges (`claims` CAE step-up and
+    configured multi-tenant challenge), decode base64 claims, bypass cache, and
+    retry at most once per call.
+- [ ] Implement shared Entra OAuth 2.0 token-endpoint client with injected
+  transport and clock, authority host allowlist (public + sovereign clouds),
+  strict tenant ID validation, RFC 6749 error normalization, transient retry
+  (`429`/`5xx`/network honoring `Retry-After`), and full secret redaction.
+- [ ] Implement in-memory token cache with expiry skew, proactive `refresh_in`
+  support, and `$$` PID invalidation after `fork()`.
+- [ ] Implement zero-new-XS-dep v1 providers:
+  - `ClientSecretCredential` (tenant, client ID, `SecretString` secret);
+  - `WorkloadIdentityCredential` (reads projected `AZURE_FEDERATED_TOKEN_FILE`
+    fresh on each token acquisition, enforces file-size cap, sends
+    `jwt-bearer` client assertion);
+  - `EnvironmentCredential` (selects configured service-principal or workload
+    env vars with deterministic precedence).
+- [ ] Implement `ClientCertificateCredential` only if approved in Step 2, using
+  the chosen crypto backend (`Net::SSLeay` vs `CryptX`+PKCS#12), CSPRNG `jti`,
+  `x5t`/`x5t#S256`, and optional `x5c` (SN+I).
 
-Gate: each service/auth pair has a passing live test, a documented unsupported
-reason, or a named post-v1 disposition.
+Constraints: tokens, secrets, assertions, and certificate passwords must never
+enter logs, diagnostics, exceptions, or `Data::Dumper` output; treat access
+tokens as opaque (never reject valid tokens based on payload parsing).
+
+Alternatives: deferring CAE `claims` handling simplifies the Bearer policy, but
+enterprise tenants with Continuous Access Evaluation enabled will fail with
+unrecovered `401 insufficient_claims` responses; implementing a bounded single
+challenge retry avoids breaking real Entra tenants.
+
+Focused validation: deterministic offline unit tests with mock HTTP transport
+and injected clock covering token acquisition, cache hit, expiry skew, `fork()`
+cache reset, sovereign authority selection, RFC 6749 transient vs terminal
+errors, `401` CAE claims single-retry + loop prevention, Workload Identity
+token-file rotation, HTTPS rejection, and redaction assertions on every failure
+path.
+
+Gate: all foundation unit tests pass with zero secret leakage; Steps 7 and 8
+unblock.
 
 [Back to roadmap overview](#roadmap-overview)
+
+## 7. Implement Hosted, Federated, And CLI Credential Chain
+
+Outcome: applications can authenticate seamlessly across local development,
+Azure hosts, and federated CI/Kubernetes environments through one deterministic
+credential chain.
+
+Status: ⛔ Blocked on Steps 3 and 6. Detailed chain rules live in
+[`04-default-credential-chain.md`](04-default-credential-chain.md).
+
+Affected files and components: identity hosted/CLI/chain modules,
+`docs/plans/04-default-credential-chain.md`, and `tests/unit/`.
+
+- [ ] Implement `ManagedIdentityCredential` for the Step 3 host subset:
+  - IMDS with `Metadata: true`, `proxy => undef`, v1 `resource` derivation
+    (rejecting multi-scope calls), and IMDS retry policy (`404`, `410`, `429`,
+    `5xx`);
+  - App Service / Azure Functions / Container Apps (`IDENTITY_ENDPOINT` +
+    `IDENTITY_HEADER`);
+  - Optional Azure Arc support only with strict token-file directory allowlist
+    and symlink rejection.
+- [ ] Implement `AzureCliCredential` and `AzureDeveloperCliCredential`:
+  - Invoke `az` / `azd` without shell interpolation, with explicit Win32 `.cmd`
+    safe-argument handling and bounded wall-clock timeout and output byte caps;
+  - Parse `expires_on` epoch (handling CLI version differences safely) and wrap
+    returned token in `SecretString`;
+  - Reject malformed JSON, non-zero exit codes, and empty tokens with redacted
+    diagnostics.
+- [ ] Implement `DefaultCredential` with explicit order:
+  1. `EnvironmentCredential`
+  2. `WorkloadIdentityCredential`
+  3. `ManagedIdentityCredential`
+  4. `AzureCliCredential`
+  5. `AzureDeveloperCliCredential`
+- [ ] Support provider exclusion options, fail-fast on broken configured hosted
+  credentials (preventing silent identity confusion), continuation across
+  unavailable developer-tool credentials, and one redacted aggregate failure
+  when all providers fail.
+- [ ] Keep interactive browser, device-code, authorization-code, OBO, and IDE
+  credentials out of v1 unless a concrete delegated-user scenario enters scope.
+
+Constraints: hosted environments must never silently fall back to an unexpected
+identity when their configured credential errors; subprocess calls must never
+pass secrets on command lines or allow argument injection.
+
+Alternatives: omitting CLI credentials avoids Windows subprocess complexity,
+but hurts local developer ergonomics; implementing explicit Win32/POSIX safe
+execution tests makes CLI support safe and deterministic.
+
+Focused validation: table-driven offline tests covering every chain order,
+exclusion flag, hosted fail-fast vs dev continuation, IMDS `404`/`410`/no-proxy,
+Arc path-traversal rejection (if included), Win32/POSIX CLI mocking, timeout
+enforcement, and redacted aggregate errors.
+
+Gate: all chain and provider tests pass offline on both Windows and Linux.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 8. Retrofit Existing Clients For Entra Authentication
+
+Outcome: Blob, Queue, Table, and App Configuration clients accept
+`TokenCredential` alongside existing Shared Key and precomputed SAS inputs,
+without waiting on SAS issuance.
+
+Status: ⛔ Blocked on Steps 4 and 6 (`DefaultCredential` examples/tests also wait
+on Step 7).
+
+Affected files and components:
+`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
+`src/lib/Azure/SDK/AppConfiguration.pm`,
+`src/lib/Azure/SDK/AppConfiguration/Uri.pm`,
+POD, runnable examples, `docs/guides/current-auth-options.md`, and
+`docs/plans/delayed-implementation-features.md`.
+
+- [ ] Retrofit Blob, Queue, and Table constructors to accept `endpoint` plus a
+  `TokenCredential`, wiring Core `BearerToken` policy (with
+  `https://storage.azure.com/.default` and optional scope override) and the
+  per-try `x-ms-date` header policy from Step 4.
+- [ ] Retrofit App Configuration constructor to accept `endpoint` plus a
+  `TokenCredential` (retaining HMAC `connection_string` and loopback emulator
+  paths; never advertising Storage SAS), wiring Core `BearerToken` policy with
+  Step 3-verified audience/challenge rules and sovereign cloud override.
+- [ ] Enforce strict constructor mutual exclusion across all four clients:
+  reject `connection_string` + `endpoint`/`credential`, Shared Key + SAS/Entra,
+  SAS-bearing URL + `TokenCredential`, or `TokenCredential` without `endpoint`.
+- [ ] Preserve `ClientOptions` forwarding without silently dropping credentials
+  or duplicating policies.
+- [ ] Update POD, runnable examples, `current-auth-options.md`, and the
+  back-application matrix in `delayed-implementation-features.md` to recommend
+  Entra managed/workload identity for production.
+- [ ] Document onboarding rules for future clients: Key Vault (Entra-only),
+  Service Bus / Event Hubs (Entra + separate renewable messaging SAS), and
+  Cosmos DB (per-API evaluation).
+
+Constraints: zero breaking changes to existing Shared Key or precomputed SAS
+constructors; remote HTTP endpoints with `TokenCredential` must fail before
+calling `get_token`.
+
+Alternatives: waiting for Step 9 (SAS issuance) before retrofitting clients
+delays Entra unnecessarily; decoupling Step 8 ships Entra to all existing
+clients immediately after Step 6/7.
+
+Focused validation: offline client unit tests per service verifying Bearer
+header + `x-ms-date` + `x-ms-version` on retries, `401` CAE claims retry on a
+service request, constructor conflict rejections, remote HTTP rejection, and
+secret redaction across failures.
+
+Gate: all four clients pass offline Entra contract tests and existing Shared Key
+/ precomputed SAS suites without regression.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 9. Build Storage SAS Issuance And User-Delegation SAS
+
+Outcome: callers can issue least-privilege Storage SAS tokens through typed
+service-owned builders, including Entra-backed user-delegation SAS where the
+service contract supports it.
+
+Status: ⬜ Planned for account/service SAS (independent of Entra); user-delegation
+SAS joins after Steps 6 and 8.
+
+Affected files and components: new Storage SAS builder and user-delegation
+modules under `src/lib/Azure/SDK/Storage/`, stored access policy methods where
+applicable, and `tests/unit/`.
+
+- [ ] Build typed Account SAS builder with explicit services, resource types,
+  permissions, protocol, IP range, start/expiry bounds, and canonical permission
+  ordering.
+- [ ] Build typed Service SAS builders per eligible Storage service (Blob,
+  Queue, Table) with service-specific resource scopes and permission types.
+- [ ] Add stored access policy CRUD where supported by the verified service
+  contract.
+- [ ] Return protected SAS values/URIs whose stringification is redacted via
+  `SecretString` or equivalent opaque wrapper.
+- [ ] Cross-check deterministic account/service SAS signatures against
+  reference Azure SDK (.NET/Python/JS) test vectors.
+- [ ] After Steps 6 and 8 land, implement Get User Delegation Key and
+  User-Delegation SAS builders for every service confirmed in Step 3 (Blob, and
+  Queue if supported by pinned REST version; explicitly exclude Table Storage).
+
+Constraints: never accept free-form unvalidated hashes that silently change
+signature meaning across REST versions; validate time windows, protocol, IP, and
+size caps before signing.
+
+Alternatives: one generic hash-based SAS signer reduces module count but makes
+invalid permission/service combinations easy to generate silently; small typed
+per-service builders catch mistakes before signing.
+
+Focused validation: deterministic signature fixture tests matching reference
+SDKs for identical inputs, boundary/error validation tests, and redaction tests.
+
+Gate: generated account, service, and eligible user-delegation SAS values match
+reference-SDK vectors and authorize Perl client requests.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 10. Validate Every Advertised Auth Mode Against Live Azure
+
+Outcome: every advertised authentication mode for every public client is backed
+by executable live-Azure evidence, not only mocks or emulators.
+
+Status: 🟡 In progress. Initial-release Shared Key and precomputed SAS gates are
+complete (maintainer-confirmed 2026-11-06); Entra, SAS issuance, and
+user-delegation gates remain open until Steps 6-9 land.
+
+Affected files and components: Aspire live AppHosts and xUnit suites under
+`apphosts/` and `tests/aspire/`, opt-in live Perl scripts, and
+`docs/guides/testing.md`.
+
+- [x] Run Shared Key live regression gates for Blob, Queue, Table, and App
+  Configuration (confirmed 2026-11-06).
+- [x] Run precomputed account/service SAS live gates for Blob, Queue, and Table
+  across all three inputs, negative cases, signed-IP, clock-skew, and
+  reference-SDK cross-consumption (confirmed 2026-11-06).
+- [x] Dispose initial-release live resources and purge local credentials
+  (confirmed 2026-11-06).
+- [ ] Run opt-in Azurite HTTPS `--oauth basic` smoke tests if useful for header
+  wiring (explicitly labeled non-RBAC smoke coverage, not Entra proof).
+- [ ] Run live-Azure Entra RBAC gates for Blob, Queue, Table, and App
+  Configuration (including accounts with Shared Key / local auth disabled,
+  unblocking Aspire-provisioned live resources):
+  - Succeed with granted data-plane RBAC role (`Storage Blob/Queue/Table Data
+    Contributor`, `App Configuration Data Owner`);
+  - Fail cleanly (`403`) with insufficient RBAC role or wrong audience;
+  - Fail cleanly (`401`) with expired token and recover when refreshed;
+  - Verify at least one real hosted or federated flow (Managed Identity or
+    Workload Identity without stored client secret) plus CLI flow.
+- [ ] Run live-Azure gates for Perl-issued account SAS, service SAS, and
+  eligible user-delegation SAS, plus reference-SDK cross-consumption.
+- [ ] Verify disclosure redaction against real Azure error responses and delete
+  all disposable Azure resources and local credentials after every campaign.
+
+Constraints: credentials and tokens must never enter resource names, CLI args,
+logs, TRX files, or checked-in fixtures; every live campaign ends with verified
+teardown.
+
+Alternatives: treating Azurite `--oauth basic` or mocked token endpoints as
+sufficient would miss real Entra audience validation, RBAC propagation, Storage
+`x-ms-date` enforcement, and App Configuration `WWW-Authenticate` behavior.
+
+Focused validation: opt-in live test run per newly advertised `(service, auth)`
+pair with recorded pass/fail and verified teardown.
+
+Gate: every advertised `(service, auth)` pair has passing live-Azure evidence,
+a documented unsupported reason, or an explicit post-v1 deferral.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## Risks And Mitigations
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| Storage rejects Bearer requests missing `x-ms-date` | Every Entra Blob/Queue/Table call fails live even though mocks pass | Extract per-try Storage date policy in Step 4 and assert header presence in unit + live tests |
+| `HTTP::Tiny` follows redirects or proxies IMDS | Bearer token leaks cross-origin, or IMDS fails behind corporate proxy | Disable automatic redirects and add explicit `proxy => undef` option in Step 4 |
+| CAE `claims` challenge unhandled | Valid enterprise tokens fail with `401 insufficient_claims` | Specify and implement bounded single `WWW-Authenticate` retry in Steps 3 and 6 |
+| Windows `az.cmd` quoting/timeout bugs | Command injection or hung processes in `AzureCliCredential` | Verify Win32 subprocess strategy in Step 3 and test on Windows CI in Step 7 |
+| CPAN namespace collision on `Azure::Identity` | PAUSE indexing failure or broken module ownership if the rejected package split is later revived | Keep v1 under owned `Azure::SDK::Identity`; require a fresh namespace/release decision before any split |
+| `CryptX` XS / PKCS#12 install failures | Breaks CPAN installs on Windows or fails `.pfx` loading | Ship zero-new-XS providers first; evaluate `Net::SSLeay` vs `CryptX`+PKCS#12 in Step 2 |
+| Forked Perl workers share stale token state | Unexpected token reuse or race after `fork()` | Key/invalidate in-memory cache on `$$` (PID) in Step 6 |
+| Emulator false confidence | Azurite/AppConfig emulators skip Entra signatures and RBAC | Keep emulators as smoke checks only; gate every Entra claim on live Azure in Step 10 |
+
+## Non-Goals And Deferred Work
+
+- **Server-side JWT validation** (validating inbound Entra tokens/claims in a
+  Perl web API via JWKS discovery).
+- **Interactive user authentication** (browser login, device code, auth code,
+  on-behalf-of) and **IDE credentials** (Visual Studio, VS Code) unless a
+  concrete delegated-user requirement enters scope.
+- **Persistent on-disk token caches** (OS keychain / DPAPI / libsecret
+  integration) in the initial Entra release.
+- **Shared Key Lite** signing for Azure Storage.
+- **Table Storage user-delegation SAS** (unsupported by Azure Table Storage).
+- **Messaging SAS** for Service Bus and Event Hubs until those clients enter
+  scope with an AMQP/HTTP transport decision.
 
 ## References
 
-- [Azure App Configuration HMAC authentication](https://learn.microsoft.com/azure/azure-app-configuration/rest-api-authentication-hmac)
-- [Azure App Configuration with Microsoft Entra ID and RBAC](https://learn.microsoft.com/azure/azure-app-configuration/concept-enable-rbac)
-- [Azure Storage Shared Key authorization](https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key)
-- [Azure Storage SAS overview](https://learn.microsoft.com/azure/storage/common/storage-sas-overview)
-- [Azure Blob authorization with Microsoft Entra ID](https://learn.microsoft.com/azure/storage/blobs/authorize-access-azure-active-directory)
 - [Microsoft identity platform OAuth 2.0 client credentials flow](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow)
 - [Microsoft identity platform OpenID Connect](https://learn.microsoft.com/entra/identity-platform/v2-protocols-oidc)
+- [Microsoft Entra Continuous Access Evaluation and claims challenges](https://learn.microsoft.com/entra/identity-platform/claims-challenge)
+- [Managed identities for Azure resources (IMDS and host endpoints)](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token)
+- [Microsoft Entra Workload ID federation](https://learn.microsoft.com/entra/workload-id/workload-identity-federation)
+- [Azure Storage authorization with Microsoft Entra ID](https://learn.microsoft.com/rest/api/storageservices/authorize-with-azure-active-directory)
+- [Azure Storage Shared Key authorization](https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key)
+- [Azure Storage SAS overview](https://learn.microsoft.com/azure/storage/common/storage-sas-overview)
+- [Azure App Configuration HMAC authentication](https://learn.microsoft.com/azure/azure-app-configuration/rest-api-authentication-hmac)
+- [Azure App Configuration with Microsoft Entra ID and RBAC](https://learn.microsoft.com/azure/azure-app-configuration/concept-enable-rbac)
 - [Azure Service Bus authentication and authorization](https://learn.microsoft.com/azure/service-bus-messaging/service-bus-authentication-and-authorization)
 - [Azure Event Hubs SAS authorization](https://learn.microsoft.com/azure/event-hubs/authorize-access-shared-access-signature)
 
@@ -691,3 +756,8 @@ reason, or a named post-v1 disposition.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-13 00:16:45 -06:00` | Paused Step 2 after Gates 2.1-2.3; removed the legacy 8-step roadmap and promoted this document to the canonical `auth-roadmap.md`; aligned related plans and examples with the selected `Azure::SDK::Identity` namespace. Provider-slice and remaining contract decisions stay open for the next session. |
+| `2026-12-13 00:08:27 -06:00` | Locked Gate 2.3: one per-credential normalized in-memory cache, `refresh_on` or 5-minute expiry skew, no stale-token fallback, `$$` PID invalidation, no implicit persistence, and stable `get_token` boundary for later cache layers. |
+| `2026-12-12 23:28:34 -06:00` | Locked Gate 2.2: Core-owned `get_token($context)` and `AccessToken`; token secrets stay in `SecretString`, time uses UTC epoch, and `token_type` is represented while the v1 Bearer policy accepts only `Bearer`. |
+| `2026-12-12 23:15:56 -06:00` | Started Step 2; selected `Azure::SDK::Identity::*` inside `Azure-SDK`, with shared token contracts owned by `Azure::SDK::Core`, and rejected a separate v1 `Azure-Identity` distribution pending demonstrated independent release demand. |
+| `2026-12-12 23:05:27 -06:00` | Rewrote the authentication roadmap from scratch as an initial `auth-roadmap-v2.md` draft: moved architecture decisions (Step 2) and Azure protocol/claims/host research (Step 3) to earliest active steps; added dedicated Core prerequisite bug-fix step (Step 4: `StaticToken` TLS, `AppConfiguration::Uri` scheme check, `Transport::Default` redirect/no-proxy, Storage `x-ms-date`, `ClientOptions` credential conflicts, RFC 6749 error boundary); decoupled Entra client retrofit (Step 8) from SAS issuance (Step 9) and Shared Key HTTP hardening (Step 5); added CAE `claims` challenges, Perl sync/fork caching rules, Windows CLI subprocess constraints, and explicit risks/non-goals. |

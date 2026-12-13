@@ -55,7 +55,8 @@ Adopt a simple CPAN-style namespace layout:
 - `Azure::SDK::Core`
 - `Azure::SDK::Storage::Blobs`, `Queues`, and `Tables`
 - `Azure::SDK::AppConfiguration`
-- future `Azure::Identity` and service namespaces only after their scope is accepted
+- `Azure::SDK::Identity::*` providers and additional service namespaces
+  only after their scope is accepted
 
 Keep current examples under `examples/` and module references in POD.
 Preserve established `Azure::SDK::*` client names; package splitting must not
@@ -113,3 +114,4 @@ Identity/generation plans are dependencies only if their packages are selected.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-13 00:16:45 -06:00` | Aligned the package-layout recommendation with Step 2.1: v1 Identity remains under `Azure::SDK::Identity::*` inside `Azure-SDK`. |
