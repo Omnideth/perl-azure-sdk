@@ -1,0 +1,26 @@
+{
+   "request" : {
+      "body" : null,
+      "headers" : {
+         "metadata" : "true"
+      },
+      "method" : "GET",
+      "path_and_query" : "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fstorage.azure.com"
+   },
+   "response" : {
+      "body" : {
+         "access_token" : "synthetic-imds-access-token-fixture",
+         "client_id" : "00000000-0000-0000-0000-000000000002",
+         "expires_in" : "86399",
+         "expires_on" : "1797541200",
+         "ext_expires_in" : "86399",
+         "not_before" : "1797454800",
+         "resource" : "https://storage.azure.com",
+         "token_type" : "Bearer"
+      },
+      "headers" : {
+         "content-type" : "application/json; charset=utf-8"
+      },
+      "status" : 200
+   }
+}

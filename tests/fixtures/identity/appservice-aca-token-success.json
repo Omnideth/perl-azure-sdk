@@ -1,0 +1,23 @@
+{
+   "request" : {
+      "body" : null,
+      "headers" : {
+         "x-identity-header" : "synthetic-identity-header-secret"
+      },
+      "method" : "GET",
+      "path_and_query" : "/msi/token?api-version=2019-08-01&resource=https%3A%2F%2Fstorage.azure.com&client_id=00000000-0000-0000-0000-000000000002"
+   },
+   "response" : {
+      "body" : {
+         "access_token" : "synthetic-appservice-aca-access-token-fixture",
+         "client_id" : "00000000-0000-0000-0000-000000000002",
+         "expires_on" : "1797541200",
+         "resource" : "https://storage.azure.com",
+         "token_type" : "Bearer"
+      },
+      "headers" : {
+         "content-type" : "application/json; charset=utf-8"
+      },
+      "status" : 200
+   }
+}
