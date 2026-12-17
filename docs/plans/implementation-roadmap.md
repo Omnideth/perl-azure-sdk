@@ -539,7 +539,10 @@ it does not reopen the initial-release gate.
    App Configuration, and every eligible client completed in Phases 5-12;
    update the delayed-feature matrix even when a mode is not applicable.
 8. Add `Aspire.Hosting.Azure.KeyVault` only when remote live tests are planned. There is no local Key Vault emulator.
-9. Define a cloud-test subscription, disposable-resource strategy, and opt-in tests for services without local emulator coverage; add them to the Phase 14 release gates.
+9. Wire Entra testing across the service AppHosts with strict cost controls (see [Aspire AppHost Entra blueprint and cost estimates](auth-roadmap.md#aspire-apphost-entra-implementation-blueprint)):
+   - In `AzureSdk:Target=emulator` (`dotnet test` / CI, $0), mock Entra OAuth 2.0, IMDS, and `401 WWW-Authenticate` CAE claims challenges via a local loopback HTTP stub resource; keep Azurite `--oauth basic` labeled header-wiring smoke only and validate `Target=live` Entra guards in `*AppHostConfigurationTests`.
+   - In `AzureSdk:Target=live` (opt-in release gates), add an endpoint-only Entra auth mode (`perlsdklive*` URLs, masked Entra secret parameters or keyless CLI/OIDC/Managed Identity, `CertificateTrustScope.None`, no Shared Key injection) targeting Entra ID Free ($0), Storage GPv2 LRS (<$0.01/campaign), and App Configuration Free tier ($0). Never rely on Aspire default App Configuration provisioning (Standard ~$36/mo); expect **$0 to <$1/month** total with a $5/month budget alert and RG teardown after each campaign.
+   - Define the same disposable-resource and cost-ceiling strategy for remote-only services (Key Vault pennies; Cosmos Free/Serverless $0–pennies; ephemeral Service Bus/Event Hubs deleted immediately) and add them to Phase 14 release gates.
 10. Keep interactive credentials deferred unless a concrete delegated-user scenario enters scope, and keep every remote-only test out of the default inner loop.
 
 Exit criteria: the Shared Key, SAS, and Entra offerings selected in the auth roadmap have explicit implementation results; all prior eligible clients have an explicit retrofit result; and cloud-only services have a validation path that does not slow local SDK development.
@@ -570,7 +573,7 @@ then-open intermediate observations, not current first-release blockers.
    for each capability selected for v1.
 - [ ] After the Entra foundation, run user-delegation SAS gates for each Storage
    service whose verified contract is selected for v1.
-- [ ] Run one accepted Entra credential flow against Blob, Queue, Table, and every other eligible release client.
+- [ ] Run one accepted Entra credential flow against Blob, Queue, Table, and every other eligible release client through `AzureSdk:Target=live` Entra AppHost wiring against real Entra ID Free ($0) and disposable `perlsdklive*` resources with Shared Key / local auth disabled (no mocked tokens or claims in `Target=live`; CAE `401 WWW-Authenticate` claims challenges remain verified in offline unit tests and `Target=emulator` loopback mocks unless a paid Entra ID P1 tenant is explicitly used).
 - [ ] Validate each release-targeted concern in [`interoperability-roadmap.md`](interoperability-roadmap.md), including direct Table upsert and Queue encoding when implemented.
 - [ ] Record Azure/Azurite, service-version, metadata casing, continuation, ETag, error-envelope, and authentication divergences by interoperability ID.
 - [ ] Update the delayed-feature back-application matrix from live evidence rather than emulator inference.
@@ -746,6 +749,8 @@ See [App Configuration run instructions](../guides/testing.md#app-configuration)
 | Queue root signing | Canonicalize an omitted HTTP path as `/` in the signer | Require callers to add a trailing slash to public endpoints | Policy normalization preserves URI inputs and emulator paths while matching the actual HTTP request; exact-string tests cover both root forms. |
 | Queue absence checks | Require HTTP 204 for deletion, then test `if_exists` on a unique never-created queue | Re-delete immediately or sleep before repeating | `if_exists` suppresses absence, not successful responses; asynchronous deletion makes the original timing assumption unreliable. |
 | App Configuration live credential | Own disposable store and full read-write `Endpoint;Id;Secret` connection string | Storage keys, read-only access keys, or endpoint-only Entra provisioning | The current client signs HMAC requests and CRUD needs write/delete permission; shared prompt/trust mechanics must not conflate credential types |
+| Entra AppHost mock vs live claims | Mock Entra OAuth 2.0, IMDS, and `401 WWW-Authenticate` CAE claims in `Target=emulator` (`dotnet test`, $0); use real Entra ID Free + real Azure RBAC in `Target=live` with zero mocking | Call real Entra during CI `dotnet test`, or rely on mocked claims / Azurite `--oauth basic` as live RBAC proof | Aspire has no Entra emulator; Azurite/App Config emulators do not enforce Entra signatures or RBAC. Keeping CAE claims mocked in `Target=emulator` also avoids Entra ID P1 (~$6/user/mo) licensing while `Target=live` proves real Entra RBAC on Entra ID Free ($0). |
+| Entra live tier and cost ceiling | Manually created disposable `perlsdklive*` Free-tier App Configuration ($0) + GPv2 LRS Storage (<$0.01) + $0 GitHub Actions OIDC / Container Apps Consumption, with RG deletion and a $5/mo budget alert | Aspire default `AddAzureAppConfiguration()` provisioning (Standard ~$36/mo) or always-on IMDS VMs (~$8–$30/mo) | Expected total stays $0 to <$1/month for the four current services; full per-service estimates live in [`auth-roadmap.md`](auth-roadmap.md#expected-cost-estimates-and-guardrails). |
 | App Configuration paging | Emulator forces continuation; live smoke respects actual service pages | Require continuation for a two-key Azure result | A small result may fit one page; actual multi-page Azure proof and snapshots remain independent gates |
 | Table deletion | Require JSON DELETE content type, check a distinct missing table, and report exact live `TableBeingDeleted` cleanup state | Immediate repeated DELETE, arbitrary waits, or broad 409 suppression | Azure deletion is asynchronous; accepted or pending cleanup is not immediate physical absence, and unrelated errors must remain failures. |
 
@@ -867,4 +872,5 @@ Issues (mostly SAST findings) surfaced during Phase 2 that were triaged and reme
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-16 20:22:06 -06:00` | Added Entra AppHost integration guidance (`Target=emulator` loopback mock Entra/IMDS/CAE stub vs `Target=live` real Entra/RBAC endpoint-only mode) and cost estimates/guardrails to Phases 13 and 14, linked to `auth-roadmap.md`. |
 | `2026-12-13 00:16:45 -06:00` | Aligned the Phase 13 identity boundary with Step 2.1: Core owns token contracts and `Azure::SDK::Identity::*` owns providers. |

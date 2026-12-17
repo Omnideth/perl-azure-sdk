@@ -82,6 +82,7 @@ Microsoft Foundry also has local emulation, but uses `RunAsFoundryLocal()` rathe
 | Azure AI Search | None listed | Provision or reference Azure resource. |
 | Azure Key Vault | None listed | Provision or reference Azure resource. |
 | Azure Web PubSub | None listed | Provision or reference Azure resource; no service-specific `RunAsEmulator()` API found. |
+| Microsoft Entra ID | None (no Aspire emulator) | Use a loopback mock OAuth 2.0 / IMDS / CAE `401 WWW-Authenticate` HTTP stub for `AzureSdk:Target=emulator` (`dotnet test`, $0) and real Entra ID Free ($0) + RBAC in `AzureSdk:Target=live`; see [AppHost Entra blueprint and cost estimates](auth-roadmap.md#aspire-apphost-entra-implementation-blueprint). |
 
 ## Recommended Order
 
@@ -199,5 +200,6 @@ Gate: decide whether this belongs in the Perl SDK or only the Aspire test harnes
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-16 20:22:06 -06:00` | Documented Microsoft Entra ID under `Not RunAsEmulator` with the `Target=emulator` loopback mock vs `Target=live` Entra ID Free ($0) strategy linked to `auth-roadmap.md`. |
 
 [Back to roadmap overview](#roadmap-overview)

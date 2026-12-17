@@ -165,6 +165,8 @@ my $blobs_entra = Azure::SDK::Storage::Blobs->new(
 | Managed Identity scope | Implement explicit host subset first (IMDS + App Service/Functions/ACA), add Arc/Service Fabric only with dedicated security tests | Claim universal Managed Identity from IMDS alone | Five+ Azure host protocols differ in headers, TLS, retries, and local-file challenges; Arc requires strict file-path allowlisting |
 | CLI subprocess on Windows | Explicit Win32 `.cmd`/arg-safety + bounded timeout contract, or opt-in/explicitly tested Win32 support | Naive `open '-|', 'az', ...` + `alarm` | On Windows `az` is `az.cmd`; `cmd.exe` metacharacter quoting and non-interruptible pipes break naive POSIX patterns |
 | Emulator vs live validation | Offline mock Entra/IMDS servers + live Azure RBAC gates; optional Azurite HTTPS `--oauth basic` smoke check | Rely on Azurite or App Config emulator for Entra claims | Azurite does minimal JWT checks without Entra signatures/RBAC; App Config emulator performs no auth |
+| Aspire Entra mocking (`Target=emulator`) | Run a local loopback mock Entra OAuth 2.0 / IMDS / CAE `401 WWW-Authenticate` HTTP stub inside Aspire `dotnet test` suites; label it wire/process integration, not RBAC proof | Call live Entra from CI `dotnet test` or skip Aspire-level Entra integration | Aspire has no Entra emulator; loopback mocking exercises real Perl child processes, Aspire env injection, and CAE claims challenges deterministically at $0 while keeping live RBAC in opt-in `Target=live` |
+| Aspire live Entra provisioning (`Target=live`) | Keep `Target=live` wired to manually created disposable `perlsdklive*` endpoints with masked dashboard/user-secret inputs (or explicitly SKU-pinned IaC) | Let Aspire `AddAzureAppConfiguration()` auto-provision default resources during tests | Aspire's default App Configuration SKU is Standard (~$36/mo if left running), whereas disposable Free-tier App Configuration + Standard GPv2 LRS Storage costs $0 to pennies per campaign |
 
 ## 1. Lock Authentication Model And Completed Baseline
 
@@ -573,6 +575,10 @@ Affected files and components:
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
 `src/lib/Azure/SDK/AppConfiguration.pm`,
 `src/lib/Azure/SDK/AppConfiguration/Uri.pm`,
+`apphosts/Storage.{Blobs,Queues,Tables}.AppHost/`,
+`apphosts/AppConfiguration.AppHost/`,
+`apphosts/PerlAzureSdk.AppHost.Commands/`,
+`tests/aspire/`,
 POD, runnable examples, `docs/guides/current-auth-options.md`, and
 `docs/plans/delayed-implementation-features.md`.
 
@@ -589,6 +595,11 @@ POD, runnable examples, `docs/guides/current-auth-options.md`, and
   SAS-bearing URL + `TokenCredential`, or `TokenCredential` without `endpoint`.
 - [ ] Preserve `ClientOptions` forwarding without silently dropping credentials
   or duplicating policies.
+- [ ] Wire Entra integration resources and configuration guards into the four
+  service AppHosts and `PerlAzureSdk.AppHost.Commands` (endpoint-only
+  `perlsdklive*` validation, masked Entra inputs with no Shared Key leakage,
+  `CertificateTrustScope.None` in `Target=live`, and `*AppHostConfigurationTests`
+  coverage).
 - [ ] Update POD, runnable examples, `current-auth-options.md`, and the
   back-application matrix in `delayed-implementation-features.md` to recommend
   Entra managed/workload identity for production.
@@ -694,6 +705,96 @@ Affected files and components: Aspire live AppHosts and xUnit suites under
 - [ ] Verify disclosure redaction against real Azure error responses and delete
   all disposable Azure resources and local credentials after every campaign.
 
+### Aspire AppHost Entra Implementation Blueprint
+
+Because Aspire Hosting Integrations provide no Microsoft Entra ID emulator,
+AppHosts separate local wire-level mocking (`AzureSdk:Target=emulator`) from
+real Entra and RBAC enforcement (`AzureSdk:Target=live`):
+
+1. **`AzureSdk:Target=emulator` (default `dotnet test` and CI — mocked, $0):**
+   - **Mock Entra / IMDS / CAE stub resource:** Add a lightweight loopback HTTP
+     stub resource (in `PerlAzureSdk.Testing.AppHost` or a dedicated identity
+     AppHost fixture) that simulates `/oauth2/v2.0/token`, IMDS
+     (`/metadata/identity/oauth2/token`), RFC 6749 error envelopes, and
+     `401 WWW-Authenticate: Bearer ... claims="<base64-json>"` CAE step-up
+     challenges. This lets `dotnet test` run real Perl child processes through
+     Aspire environment injection and loopback sockets at $0.
+   - **Service AppHost configuration tests (`*AppHostConfigurationTests`):**
+     Verify in-process that `Target=live` Entra mode validates `perlsdklive*`
+     HTTPS endpoints, masks secret parameters, omits Shared Key/HMAC secrets
+     from Entra child processes, and applies `CertificateTrustScope.None`.
+   - **Emulator limits:** Optional Azurite HTTPS `--oauth basic` checks validate
+     header wiring only (not Entra JWT signatures or Azure RBAC). App
+     Configuration Emulator 1.0.2 performs no auth and does not emit CAE
+     challenges.
+2. **`AzureSdk:Target=live` (opt-in release gate — real Entra + RBAC, no mocking):**
+   - **Auth switch without breaking Shared Key:** Add an auth-mode selector
+     (for example `AzureSdk:Auth=sharedkey|entra`, or separate Entra live
+     parameters/resources) in `PerlAzureSdk.AppHost.Commands` mirroring
+     `StorageLiveTestConfiguration` and `AppConfigurationLiveTestConfiguration`.
+   - **Endpoint-only resource binding:** In Entra mode, validate and inject only
+     the disposable `https://perlsdklive*.{blob,queue,table}.core.windows.net`
+     or `https://perlsdklive*.azconfig.io` endpoint URL. Never inject AccountKey
+     or App Configuration HMAC secrets into Entra consumer children, and test
+     against accounts with Shared Key / local auth disabled
+     (`allowSharedKeyAccess: false`, `disableLocalAuth: true`).
+   - **Credential flows in `Target=live`:**
+     - *CLI (`AzureCliCredential` / `AzureDeveloperCliCredential`):* Pass
+       endpoint + optional `AZURE_TENANT_ID`; no client secret stored.
+     - *Service Principal (`ClientSecretCredential` / `EnvironmentCredential`):*
+       Register masked `ParameterResource` inputs (`AZURE_TENANT_ID`,
+       `AZURE_CLIENT_ID`, secret `AZURE_CLIENT_SECRET`) via dashboard prompt or
+       per-AppHost `dotnet user-secrets`, injected only into Entra test children.
+     - *Federated / Hosted (`WorkloadIdentityCredential` / `ManagedIdentityCredential`):*
+       Run the Perl integration suite from GitHub Actions OIDC ($0) or an
+       ephemeral Azure Container Apps Consumption job ($0 within monthly free
+       grant) against the disposable `perlsdklive*` endpoints with zero stored
+       client secrets.
+   - **TLS trust:** Apply `WithCertificateTrustScope(CertificateTrustScope.None)`
+     to every live Perl consumer so Perl trusts public CAs for both
+     `login.microsoftonline.com` and Azure data-plane endpoints.
+   - **Real vs mocked claims:** `Target=live` validates real Entra tokens,
+     audiences, RBAC `200`/`403` responses, and `401` expiry refresh on Entra ID
+     Free ($0). Live Conditional Access / CAE `claims` step-up requires a paid
+     Entra ID P1 or Workload ID Premium tenant, so CAE challenge parsing and
+     single-retry logic remain gated by offline unit tests and `Target=emulator`
+     loopback mocks unless a P1 test tenant is explicitly provided.
+
+### Expected Cost Estimates And Guardrails
+
+Entra ID and Azure RBAC add **$0** on Entra ID Free (included with every Azure
+subscription: App Registrations, Service Principals, Federated Identity
+Credentials, Managed Identities, `/oauth2/v2.0/token` issuance, Azure RBAC role
+assignments, and `az`/`azd` CLI auth). Only live Conditional Access / CAE
+step-up requires paid licensing (Entra ID P1 ~$6/user/mo or Workload ID Premium
+~$3/identity/mo).
+
+| Component | Recommended test SKU / setup | Ephemeral campaign cost | Idle 24/7 monthly cost | Notes |
+| --- | --- | --- | --- | --- |
+| Microsoft Entra ID + Azure RBAC | Entra ID Free (bundled) | **$0** | **$0** | Covers all Step 6–10 flows except live P1 Conditional Access CAE policies |
+| Storage (Blob + Queue + Table) | 1× Standard GPv2 LRS (`perlsdklive*`) | **<$0.01** | **~$0.01–$0.10/mo** | Disabling Shared Key (`allowSharedKeyAccess: false`) is free |
+| App Configuration | **Free** tier (3 stores/region) | **$0** | **$0** | 1,000 req/day, 10 MB + 10 MB snapshots; supports Entra, RBAC, and `disableLocalAuth` |
+| App Configuration (if Standard) | Standard tier | **~$0.05/hr** | **~$36/mo (~$1.20/day)** | Avoid unless >1,000 req/day, soft-delete, or geo-replication is under test |
+| Federated / Hosted compute | GitHub Actions OIDC or Container Apps Consumption | **$0** | **$0** | Container Apps free grant: 180k vCPU-s, 360k GiB-s, 2M reqs/mo |
+| IMDS live VM (optional) | B1s/B2s Linux VM (only for live `169.254.169.254`) | **~$0.01–$0.04/hr** | **~$8–$30/mo** | Delete immediately after IMDS verification; do not leave running |
+| Future: Key Vault | Standard tier (Entra-only) | **<$0.01** | **<$0.05/mo** | ~$0.03 per 10,000 operations |
+| Future: Cosmos DB NoSQL | Free Tier or Serverless | **$0–<$0.05** | **$0–<$0.10/mo** | Avoid always-on provisioned throughput (~$24+/mo) |
+| Future: Service Bus / Event Hubs | Basic (or ephemeral Standard for topics) | **<$0.05/hr** | **~$10–$22/mo (Standard)** | Create per campaign and delete RG immediately |
+
+**Expected total for current 4 services + Workload ID / Container Apps:** **$0
+to <$1/month**.
+
+**Cost guardrails for Aspire AppHosts:**
+- Do not call Aspire Azure provisioning (`AddAzureAppConfiguration()` without
+  `.RunAsEmulator()`) with default settings during tests; Aspire defaults App
+  Configuration to **Standard** (~$36/mo if forgotten). Keep `Target=live`
+  pointing at manually created Free-tier / LRS `perlsdklive*` resources, or pin
+  SKUs explicitly if Bicep/provisioning is added later.
+- Never wire `AzureSdk:Target=live` into automatic per-commit CI; keep `dotnet
+  test` locked to `Target=emulator`.
+- Set a **$5/month Azure budget alert** on the disposable test subscription and
+  delete the entire `perlsdklive*` resource group after every Step 10 campaign.
+
 Constraints: credentials and tokens must never enter resource names, CLI args,
 logs, TRX files, or checked-in fixtures; every live campaign ends with verified
 teardown.
@@ -722,6 +823,8 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 | `CryptX` XS / PKCS#12 install failures | Breaks CPAN installs on Windows or fails `.pfx` loading | Ship zero-new-XS providers first; evaluate `Net::SSLeay` vs `CryptX`+PKCS#12 in Step 2 |
 | Forked Perl workers share stale token state | Unexpected token reuse or race after `fork()` | Key/invalidate in-memory cache on `$$` (PID) in Step 6 |
 | Emulator false confidence | Azurite/AppConfig emulators skip Entra signatures and RBAC | Keep emulators as smoke checks only; gate every Entra claim on live Azure in Step 10 |
+| Aspire default Azure provisioning SKU | `AddAzureAppConfiguration()` without `.RunAsEmulator()` defaults to Standard (~$36/mo if left running) | Keep `Target=live` bound to manually created Free-tier / LRS `perlsdklive*` resources (or explicitly pin SKUs) and delete the RG after each campaign |
+| Orphaned live compute or paid tiers | Forgotten IMDS VM (~$8–$30/mo) or Standard Service Bus/Event Hubs burns budget silently | Prefer $0 GitHub Actions OIDC or Container Apps Consumption, configure a $5/mo Azure budget alert, and enforce RG teardown in Step 10 |
 
 ## Non-Goals And Deferred Work
 
@@ -756,6 +859,7 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-16 20:22:06 -06:00` | Added Aspire AppHost Entra implementation blueprint (`Target=emulator` loopback mock Entra/IMDS/CAE stub vs `Target=live` real Entra/RBAC endpoint-only mode), detailed cost estimates ($0 Entra ID Free + RBAC, <$1/mo disposable current services, future service estimates), and Aspire SKU/teardown cost guardrails across Decisions, Steps 8 and 10, and Risks. |
 | `2026-12-13 00:16:45 -06:00` | Paused Step 2 after Gates 2.1-2.3; removed the legacy 8-step roadmap and promoted this document to the canonical `auth-roadmap.md`; aligned related plans and examples with the selected `Azure::SDK::Identity` namespace. Provider-slice and remaining contract decisions stay open for the next session. |
 | `2026-12-13 00:08:27 -06:00` | Locked Gate 2.3: one per-credential normalized in-memory cache, `refresh_on` or 5-minute expiry skew, no stale-token fallback, `$$` PID invalidation, no implicit persistence, and stable `get_token` boundary for later cache layers. |
 | `2026-12-12 23:28:34 -06:00` | Locked Gate 2.2: Core-owned `get_token($context)` and `AccessToken`; token secrets stay in `SecretString`, time uses UTC epoch, and `token_type` is represented while the v1 Bearer policy accepts only `Bearer`. |
