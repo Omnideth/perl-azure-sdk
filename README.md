@@ -54,9 +54,8 @@ details and reporting rules are in [Contributing](CONTRIBUTING.md#support-and-re
 
 Install from CPAN with a CPAN client (for example, `cpanm Azure::SDK`) using
 Perl 5.42 or newer. The CPAN installer resolves the package prerequisites from
-`Makefile.PL`; `cpanfile.snapshot` is only for repository development. Consumers
-need a Storage connection string for their Azure account, but do not need .NET,
-Aspire, Docker, VS Code, or C# Dev Kit.
+`Makefile.PL`; `cpanfile.snapshot` is only for repository development. Consumers need a Storage connection string for their Azure account, but do not
+need .NET, Aspire, Docker, Node.js, VS Code, or C# Dev Kit.
 
 ```perl
 use Azure::SDK::Storage::Blobs;
@@ -146,7 +145,12 @@ Install the Perl prerequisites as above, then add:
 - a running [supported container runtime](https://aspire.dev/get-started/prerequisites/)
   such as Docker Desktop.
 
-VS Code and C# Dev Kit are optional. Check the tools from the repository root:
+VS Code and C# Dev Kit are optional. [Node.js](https://nodejs.org/) 20.10+
+(22 LTS recommended) is also optional and is only required when running the
+Copilot Canvas extensions under `.github/extensions/` or rebuilding standalone
+roadmap HTML (for example,
+`node .github/extensions/auth-roadmap-canvas/build-standalone.mjs`). Check the
+tools from the repository root:
 
 ```powershell
 dotnet --version

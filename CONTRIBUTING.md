@@ -32,9 +32,12 @@ perl -v
 cpanm --installdeps .
 ```
 
-The Perl-only development path does not need .NET, Aspire, Docker, VS Code, or
-C# Dev Kit. Optional Carton setup and integration prerequisites are in the
-[testing guide](docs/guides/testing.md).
+The Perl-only development path does not need .NET, Aspire, Docker, Node.js,
+VS Code, or C# Dev Kit. Optional Carton setup and integration prerequisites are
+in the [testing guide](docs/guides/testing.md). [Node.js](https://nodejs.org/)
+20.10+ (22 LTS recommended) is only required when developing or running Copilot
+Canvas extensions under `.github/extensions/` or regenerating standalone roadmap
+HTML (`node .github/extensions/auth-roadmap-canvas/build-standalone.mjs`).
 
 | Path | Responsibility |
 | --- | --- |
@@ -46,6 +49,7 @@ C# Dev Kit. Optional Carton setup and integration prerequisites are in the
 | [tests/integration/](tests/integration) | Perl behavior tests run through Aspire |
 | [tests/aspire/](tests/aspire) | .NET lifecycle and integration-test projects |
 | [apphosts/](apphosts) | Service-scoped Aspire resource graphs |
+| [.github/extensions/](.github/extensions) | Optional Copilot SDK Canvas extensions (Node.js 20.10+) |
 | [docs/](docs) | Guides, release gates, and implementation plans |
 
 ## Focused Validation

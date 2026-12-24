@@ -792,8 +792,8 @@ export const DECISIONS = [
     step: 6,
     gateCode: 'Step 6',
     title: 'Continuous Access Evaluation (401 CAE Claims Challenge)',
-    state: 'planned',
-    summary: 'Parse 401 WWW-Authenticate Bearer claims challenges, bypass cache, acquire stepped-up token, and retry at most once per request.',
+    state: 'locked',
+    summary: 'DONE (6/6 Complete): Core AccessToken/TokenRequestContext/TokenCredential, BearerToken policy (HTTPS + CAE 401 single-retry + multi-tenant), fork-safe TokenCache, OAuthClient, and ClientSecret/WorkloadIdentity/Environment credentials implemented and verified (30 files, 260 tests). Steps 7 & 8 unblocked.',
     sdkComparison: [
       { sdk: '.NET', note: 'BearerTokenAuthenticationPolicy handles 401 WWW-Authenticate claims challenges with single retry' },
       { sdk: 'Python', note: 'BearerTokenCredentialPolicy.on_challenge parses WWW-Authenticate claims & retries once' },

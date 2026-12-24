@@ -667,11 +667,11 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
   <section class="status-strip" aria-label="Current progress and focus">
     <div class="card focus-banner">
       <div class="focus-banner-head">
-        <h2><span class="pulse-dot" aria-hidden="true"></span> Next Up: Step 6 — Core Bearer Policy &amp; Token Credential Foundation</h2>
-        <span class="badge done">✅ Steps 1–4 Complete (Step 4 Verified: 28 Files, 248 Unit Tests)</span>
+        <h2><span class="pulse-dot" aria-hidden="true"></span> Next Up: Step 7 (Credential Chain) &amp; Step 8 (Client Retrofit)</h2>
+        <span class="badge done">✅ Steps 1–4 &amp; 6 Complete (30 Unit Test Files, 260 Tests Passing)</span>
       </div>
       <div style="font-size: 0.85rem; color: var(--text-muted);">
-        Step 6 is now unblocked: Core token contracts, <code>BearerToken</code> policy with CAE <code>401</code> single-retry, Entra v2 OAuth client, fork-safe cache, and zero-new-XS providers. Parallel tracks: <strong>Step 5</strong> &amp; <strong>Step 10</strong>.
+        Both <strong>Step 7</strong> (<code>ManagedIdentityCredential</code>, <code>AzureCliCredential</code>, <code>AzureDeveloperCliCredential</code>, <code>DefaultCredential</code>) and <strong>Step 8</strong> (Blob/Queue/Table/AppConfig Entra constructors) are now unblocked. Parallel tracks: <strong>Step 5</strong> &amp; <strong>Step 10</strong>.
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
         <button type="button" class="btn chosen-btn" id="btn-jump-locked">✅ Review Locked Decisions (Steps 1–3)</button>
@@ -1052,7 +1052,7 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
     for (const step of state.roadmap.steps) {
       const { x, y } = step.layout;
       const isSelected = step.id === state.selectedStep;
-      const isHere = step.id === 6;
+      const isHere = step.id === 7;
       const matches = stepMatchesFilter(step);
       const dimmed = !matches;
       const decs = state.decisions.filter((d) => d.step === step.id);

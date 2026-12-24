@@ -2,8 +2,11 @@
 
 This roadmap should be updated as work is done.
 
-Overall status: ⬜ Planned. No `Azure::SDK::Identity` package exists yet; Core's
-static bearer credential does not acquire, cache, or refresh tokens.
+Overall status: 🟡 In progress. Core token contracts, `Policy::BearerToken`,
+fork-safe `TokenCache`, `OAuthClient`, `ClientSecretCredential`,
+`WorkloadIdentityCredential`, and `EnvironmentCredential` are implemented and
+unit-tested (auth Step 6 done); `ManagedIdentityCredential` and
+`DefaultCredential` follow in auth Step 7.
 This plan owns token contracts/providers; the [auth roadmap](auth-roadmap/auth-roadmap.md)
 owns service retrofit and release claims.
 
@@ -11,8 +14,8 @@ owns service retrofit and release claims.
 
 | Step # | Name | Blocker | Status |
 | --- | --- | --- | --- |
-| 1 | [Define the token contract](#1-define-the-token-contract) | - | ⬜ Planned |
-| 2 | [Implement selected providers](#2-implement-selected-providers) | 1 | ⛔ Blocked |
+| 1 | [Define the token contract](#1-define-the-token-contract) | - | ✅ Done |
+| 2 | [Implement selected providers](#2-implement-selected-providers) | 1 | 🟡 In progress |
 
 ## Purpose
 
@@ -203,6 +206,7 @@ Gate: provider tests pass and secrets/assertions never enter output or serializa
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-24 11:50:00 -06:00` | Marked Step 1 `✅ Done` and Step 2 `🟡 In progress` after landing Core token contracts, `Policy::BearerToken`, `TokenCache`, `OAuthClient`, `ClientSecretCredential`, `WorkloadIdentityCredential`, and `EnvironmentCredential` (auth Step 6 complete, `30 files, 260 tests, PASS`). |
 | `2026-12-24 09:45:00 -06:00` | Merged Step 3 verified wire contracts (v1 MI hosts IMDS `msi_res_id` + App Service/Functions/ACA `mi_res_id`, canonical China host `login.partner.microsoftonline.cn`, K8s `..data` symlink tolerance on `AZURE_FEDERATED_TOKEN_FILE`, `tests/fixtures/identity/*.json`) and verified `Net::SSLeay` symbol inspection (`EVP_DigestSign*`/`RSA_sign` absent; Phase 2 pairs `Net::SSLeay` with `CryptX` or `Crypt::OpenSSL::RSA`), retaining Gate 2.7 Option A. |
 | `2026-12-24 09:25:00 -06:00` | Locked Step 2 Gates 2.4, 2.6, and 2.7 (Option A): zero-new-XS v1 provider slice, `EnvironmentCredential` fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`, strict `ClientOptions->credential` rejection on service clients, and Core `AuthenticationError` base with 2-tier public `CredentialUnavailableError`/`AuthenticationFailedError` + internal pipeline retries. |
 | `2026-12-24 09:16:00 -06:00` | Recorded Gate 2.4 draft Option A fail-fast rule for `AZURE_CLIENT_CERTIFICATE_PATH` (noting lack of Perl stdlib X.509/PKCS#12 and ongoing smallest-dependency review) and moved Gate 2.5 / `ClientCertificateCredential` to Phase 2 / post-v1. |

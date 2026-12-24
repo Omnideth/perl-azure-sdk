@@ -15,7 +15,7 @@ const html = renderCanvasHtml({
   roadmap,
   decisions: DECISIONS,
   uiState: {
-    selectedStep: 6,
+    selectedStep: 7,
     activeView: 'map',
     focusedDecisionId: null,
     draftChoices: {},

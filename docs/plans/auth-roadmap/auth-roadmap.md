@@ -30,9 +30,9 @@ Visual roadmap and decision canvases:
 | 3 | [Verify Azure protocol, claims, and host-environment contracts](#3-verify-azure-protocol-claims-and-host-environment-contracts) | 1 | ✅ Done |
 | 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ✅ Done |
 | 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | 🟡 In progress |
-| 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ⬜ Planned |
-| 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⛔ Blocked |
-| 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⛔ Blocked |
+| 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ✅ Done |
+| 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⬜ Planned |
+| 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⬜ Planned |
 | 9 | [Build Storage SAS issuance and user-delegation SAS](#9-build-storage-sas-issuance-and-user-delegation-sas) | 1 for account/service SAS; 6 and 8 for user-delegation SAS | ⬜ Planned |
 | 10 | [Validate every advertised auth mode against live Azure](#10-validate-every-advertised-auth-mode-against-live-azure) | Newly advertised modes from 4-9 | 🟡 In progress |
 
@@ -578,46 +578,59 @@ Outcome: one service-neutral identity foundation acquires, protects, caches,
 refreshes, and applies Entra OAuth 2.0 access tokens, including `401` CAE claims
 challenges.
 
-Status: ⬜ Planned (Steps 2, 3, and 4 are complete; ready to begin).
+Status: ✅ Done. All Step 6 foundation modules and zero-new-XS v1 providers are
+implemented and verified by deterministic offline unit tests
+(`prove -Isrc/lib tests/unit/*.t`: 30 files, 260 tests, PASS).
 
-Affected files and components: `src/lib/Azure/SDK/Identity/*.pm`,
-`src/lib/Azure/SDK/Core/AuthenticationError.pm`,
+Affected files and components:
 `src/lib/Azure/SDK/Core/AccessToken.pm`,
 `src/lib/Azure/SDK/Core/TokenRequestContext.pm`,
 `src/lib/Azure/SDK/Core/TokenCredential.pm`,
 `src/lib/Azure/SDK/Core/Policy/BearerToken.pm`,
-`src/lib/Azure/SDK/Core/ClientOptions.pm`, and `tests/unit/`.
+`src/lib/Azure/SDK/Identity/AuthenticationFailedError.pm`,
+`src/lib/Azure/SDK/Identity/CredentialUnavailableError.pm`,
+`src/lib/Azure/SDK/Identity/TokenCache.pm`,
+`src/lib/Azure/SDK/Identity/OAuthClient.pm`,
+`src/lib/Azure/SDK/Identity/ClientSecretCredential.pm`,
+`src/lib/Azure/SDK/Identity/WorkloadIdentityCredential.pm`,
+`src/lib/Azure/SDK/Identity/EnvironmentCredential.pm`,
+`MANIFEST`,
+`tests/unit/core-bearer-policy.t`, and `tests/unit/identity-foundation.t`.
 
-- [ ] Implement `AccessToken` (`SecretString` token, UTC `expires_on`, optional
+- [x] Implement `AccessToken` (`SecretString` token, UTC `expires_on`, optional
   `refresh_on`, `token_type`), `TokenRequestContext` (`scopes`, `claims`,
-  `tenant_id`), base `TokenCredential` contract, and the Gate 2.7 error
-  hierarchy (standalone `Azure::SDK::Core::AuthenticationError` with no `body`
-  field plus 2-tier public `Azure::SDK::Identity::CredentialUnavailableError`
-  and `Azure::SDK::Identity::AuthenticationFailedError`).
-- [ ] Implement Core `BearerToken` per-try policy:
+  `tenant_id`, `enable_cae`, normalized `cache_key`), base `TokenCredential`
+  contract, and the Gate 2.7 error hierarchy (standalone
+  `Azure::SDK::Core::AuthenticationError` with no `body` field plus 2-tier
+  public `Azure::SDK::Identity::CredentialUnavailableError` and
+  `Azure::SDK::Identity::AuthenticationFailedError`).
+- [x] Implement Core `BearerToken` per-try policy:
   - Refuse non-HTTPS remote URLs before calling `get_token` or sending headers;
   - Acquire token for service-owned scopes on every try (relying on credential
-    cache and expiry skew);
+    cache and expiry skew) and enforce Bearer-only `token_type` in v1;
   - Handle `401` `WWW-Authenticate: Bearer` challenges (`claims` CAE step-up and
-    configured multi-tenant challenge), decode base64 claims, bypass cache, and
-    retry at most once per call.
-- [ ] Implement shared Entra OAuth 2.0 token-endpoint client with injected
-  transport and clock, authority host allowlist (public + sovereign clouds),
-  strict tenant ID validation, RFC 6749 error normalization, transient retry
-  (`429`/`5xx`/network honoring `Retry-After`), and full secret redaction.
-- [ ] Implement in-memory token cache with expiry skew, proactive `refresh_in`
-  support, and `$$` PID invalidation after `fork()`.
-- [ ] Implement zero-new-XS-dep v1 providers:
+    configured multi-tenant `authorization_uri` challenge), decode standard or
+    URL-safe Base64 claims, bypass cache, and retry at most once per call.
+- [x] Implement shared Entra OAuth 2.0 token-endpoint client (`OAuthClient`)
+  with injected transport, clock, and sleeper, authority host allowlist (public
+  + sovereign clouds + explicit loopback opt-in), strict tenant/scope ASCII
+  validation, CAE `xms_cc` `cp1` claims merge, RFC 6749 error normalization,
+  internal transient retry (`408`/`429`/`5xx`/network honoring `Retry-After`),
+  and full secret redaction.
+- [x] Implement fork-safe in-memory `TokenCache` with `refresh_on` / 5-minute
+  expiry skew, claims-challenge cache bypass, and `$$` PID invalidation after
+  `fork()`.
+- [x] Implement zero-new-XS-dep v1 providers:
   - `ClientSecretCredential` (tenant, client ID, `SecretString` secret);
   - `WorkloadIdentityCredential` (reads projected `AZURE_FEDERATED_TOKEN_FILE`
-    fresh on each token acquisition, enforces file-size cap, sends
-    `jwt-bearer` client assertion);
+    allowing K8s `..data` symlinks, enforces 64 KiB cap and 5-min TTL + fork
+    invalidation, sends `jwt-bearer` client assertion);
   - `EnvironmentCredential` (selects configured service-principal env vars;
-    fails fast with a terminal error when `AZURE_CLIENT_CERTIFICATE_PATH` is set
-    noting Perl lacks a stdlib X.509/PKCS#12 API and dependency review is
-    ongoing; leaves `AZURE_FEDERATED_TOKEN_FILE` to
-    `WorkloadIdentityCredential`).
-- [ ] Keep `ClientCertificateCredential` out of v1 (tracked in
+    fails fast with `AuthenticationFailedError` when
+    `AZURE_CLIENT_CERTIFICATE_PATH` is set noting Perl lacks a stdlib
+    X.509/PKCS#12 API and dependency review is ongoing; leaves
+    `AZURE_FEDERATED_TOKEN_FILE` to `WorkloadIdentityCredential`).
+- [x] Keep `ClientCertificateCredential` out of v1 (tracked in
   [Phase 2 / Post-v1 Deferred Work](#phase-2--post-v1-deferred-work), Gate 2.5).
 
 Constraints: tokens, secrets, assertions, and certificate passwords must never
@@ -636,8 +649,8 @@ errors, `401` CAE claims single-retry + loop prevention, Workload Identity
 token-file rotation, HTTPS rejection, and redaction assertions on every failure
 path.
 
-Gate: all foundation unit tests pass with zero secret leakage; Steps 7 and 8
-unblock.
+Gate: met. All foundation unit tests pass offline with zero secret leakage
+(`30 files, 260 tests, PASS`); Steps 7 and 8 are now unblocked.
 
 [Back to roadmap overview](#roadmap-overview)
 
@@ -647,7 +660,7 @@ Outcome: applications can authenticate seamlessly across local development,
 Azure hosts, and federated CI/Kubernetes environments through one deterministic
 credential chain.
 
-Status: ⛔ Blocked on Step 6 (Step 3 is done). Detailed chain rules live in
+Status: ⬜ Planned (Steps 3 and 6 are complete; ready to begin). Detailed chain rules live in
 [`04-default-credential-chain.md`](../04-default-credential-chain.md).
 
 Affected files and components: identity hosted/CLI/chain modules,
@@ -705,8 +718,7 @@ Outcome: Blob, Queue, Table, and App Configuration clients accept
 `TokenCredential` alongside existing Shared Key and precomputed SAS inputs,
 without waiting on SAS issuance.
 
-Status: ⛔ Blocked on Steps 4 and 6 (`DefaultCredential` examples/tests also wait
-on Step 7).
+Status: ⬜ Planned (Steps 4 and 6 are complete; `DefaultCredential` examples/tests wait on Step 7).
 
 Affected files and components:
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
@@ -1018,6 +1030,7 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-24 11:50:00 -06:00` | Completed Step 6 (`✅ Done`, 6/6) and unblocked Steps 7 and 8: implemented Core `AccessToken`, `TokenRequestContext`, `TokenCredential`, and `Policy::BearerToken` (remote HTTPS enforcement, Bearer-only check, `401 WWW-Authenticate` CAE claims & optional multi-tenant single-retry); implemented Identity `AuthenticationFailedError`, `CredentialUnavailableError`, fork-safe `TokenCache`, `OAuthClient` (sovereign allowlist, CAE `xms_cc` merge, RFC 6749 error normalization, internal transient retry, secret redaction), `ClientSecretCredential`, `WorkloadIdentityCredential` (K8s symlink tolerance, 64 KiB cap, 5-min TTL), and `EnvironmentCredential` (Gate 2.4 fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`); verified full unit suite (`30 files, 260 tests, PASS`). |
 | `2026-12-24 10:42:00 -06:00` | Completed Step 4 (`✅ Done`, 6/6) and unblocked Step 6: set `max_redirect => 0` and added `no_proxy => 1` in `Core::Transport::Default`; added per-try `Storage::DateHeader` wired into Blob, Queue, and Table for non-SharedKey requests; enforced Gate 2.6 strict `ClientOptions->credential` rejection across all 4 service clients and `TokenCredential` rejection in `ClientOptions`; added standalone `Core::AuthenticationError` (no raw `body` field) and terminal check in `Core::Policy::Retry`; updated `MANIFEST`; verified full unit suite (`28 files, 248 tests, PASS`). |
 | `2026-12-24 09:45:00 -06:00` | Merged verified Step 3 contracts (`✅ Done`), 8 synthetic wire fixtures (`tests/fixtures/identity/*.json`), Aspire Entra AppHost blueprint & cost estimates/guardrails, verified `Net::SSLeay` symbol inspection finding (`EVP_DigestSign*`/`RSA_sign` absent; Phase 2 pairs `Net::SSLeay` with `CryptX` or `Crypt::OpenSSL::RSA`), Blob/Queue/Table User-Delegation SAS eligibility on `2025-11-05`, and Step 4 items 1–2 (`StaticToken` HTTPS + `AppConfiguration::Uri` scheme/TLS fixes + unit tests, `🟡 In progress` 2/6) from Copilot App worktree while retaining THIS branch's locked Gate 2.7 Option A (standalone `Core::AuthenticationError` with no `body` field + 2-tier public exceptions + Step 4 `Retry.pm` terminal guard). |
 | `2026-12-24 09:25:00 -06:00` | Completed Step 2 (`✅ Done`): locked Gates 2.4, 2.6, and 2.7 on Option A (zero-new-XS v1 slice with `EnvironmentCredential` fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`, strict `ClientOptions->credential` rejection on service clients, and Core-owned `AuthenticationError` base + 2-tier public `CredentialUnavailableError`/`AuthenticationFailedError` + internal pipeline retry + terminal `Core::Policy::Retry` guard); Gate 2.5 remains deferred to `Phase 2 / Post-v1 Deferred Work`. Updated Step 4 prerequisites and synced plans 03 and 04. |
