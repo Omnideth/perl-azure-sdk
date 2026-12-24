@@ -255,7 +255,7 @@ The public service clients do not currently support:
 If an environment disables Storage account keys, a valid precomputed SAS may
 still authorize Storage operations where the service permits it. App
 Configuration still requires an access key. Private endpoints do not replace
-authentication. See the [authentication roadmap](../plans/auth-roadmap.md) for
+authentication. See the [authentication roadmap](../plans/auth-roadmap/auth-roadmap.md) for
 remaining SAS and Microsoft Entra work.
 
 ## Secret Handling

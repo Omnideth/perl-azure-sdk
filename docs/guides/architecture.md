@@ -50,7 +50,7 @@ public SAS issuance, stored-access-policy management, or user-delegation SAS is
 advertised. Core's static bearer credential is not integrated Entra support.
 
 Storage Shared Key connection strings still accept remote HTTP. The
-[authentication plan](../plans/auth-roadmap.md#5-harden-shared-key-remote-http-enforcement)
+[authentication plan](../plans/auth-roadmap/auth-roadmap.md#5-harden-shared-key-remote-http-enforcement)
 owns HTTPS hardening and an explicit emulator-hostname exception; successful
 HTTPS live tests do not close this gap. SAS and App Configuration endpoint rules
 already reject insecure remote use.

@@ -7,6 +7,7 @@ use Azure::SDK::Core::Credential;
 class Azure::SDK::Core::Credential::StaticToken
     :isa(Azure::SDK::Core::Credential) {
     use Carp qw(croak);
+    use URI ();
     use Azure::SDK::Core::SecretString;
 
     field $token :param = undef;
@@ -23,6 +24,16 @@ class Azure::SDK::Core::Credential::StaticToken
     }
 
     method apply ($request) {
+        my $uri = URI->new($request->url);
+        croak 'StaticToken target must be an absolute http or https URL with a host'
+            unless defined $uri->scheme && $uri->scheme =~ /\Ahttps?\z/
+                && defined $uri->host && length $uri->host;
+        croak 'StaticToken target must not include userinfo or a fragment'
+            if defined $uri->userinfo || defined $uri->fragment;
+        croak 'StaticToken target must use HTTPS outside loopback'
+            if $uri->scheme eq 'http'
+                && $uri->host !~ /\A(?:localhost|127\.0\.0\.1|\[?::1\]?)\z/i;
+
         $request->set_header('Authorization', 'Bearer ' . $token->reveal);
         return $request;
     }
@@ -51,6 +62,10 @@ fixed bearer token by setting the C<Authorization> header. It is the simplest
 credential and a useful building block for tests and for callers that already
 hold an access token. Token acquisition and refresh are the concern of the
 identity phases.
+
+Only HTTPS targets and loopback HTTP targets (C<localhost>, C<127.0.0.1>, and
+C<::1>) are accepted; remote plaintext HTTP URLs, non-HTTP schemes, userinfo,
+and fragments are rejected before the C<Authorization> header is added.
 
 =head1 CONSTRUCTOR
 

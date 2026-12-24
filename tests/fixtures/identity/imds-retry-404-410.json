@@ -1,0 +1,32 @@
+{
+   "request" : {
+      "body" : null,
+      "headers" : {
+         "metadata" : "true"
+      },
+      "method" : "GET",
+      "path_and_query" : "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fstorage.azure.com"
+   },
+   "transient_responses" : [
+      {
+         "body" : {
+            "error" : "invalid_request",
+            "error_description" : "Identity not found"
+         },
+         "headers" : {
+            "content-type" : "application/json; charset=utf-8"
+         },
+         "status" : 404
+      },
+      {
+         "body" : {
+            "error" : "temporarily_unavailable",
+            "error_description" : "Token refresh in progress; retry with exponential backoff"
+         },
+         "headers" : {
+            "content-type" : "application/json; charset=utf-8"
+         },
+         "status" : 410
+      }
+   ]
+}

@@ -50,6 +50,37 @@ subtest 'static token applies bearer header' => sub {
     like($@, qr/requires a token/, 'empty token rejected');
 };
 
+subtest 'static token enforces HTTPS outside loopback and rejects unsafe targets' => sub {
+    my $secret = 'super-secret-bearer-token';
+    my $credential = Azure::SDK::Core::Credential::StaticToken->new(token => $secret);
+
+    for my $url (
+        'https://example.test/resource',
+        'http://localhost:10000/resource',
+        'http://127.0.0.1:10000/resource',
+        'http://[::1]:10000/resource',
+    ) {
+        my $request = make_request($url);
+        $credential->apply($request);
+        is($request->header('authorization'), "Bearer $secret", "allowed target $url receives bearer header");
+    }
+
+    for my $url (
+        'http://example.test/resource',
+        'http://127.0.0.2/resource',
+        'ftp://example.test/resource',
+        '/relative/resource',
+        'https://user@example.test/resource',
+        'https://example.test/resource#frag',
+    ) {
+        my $request = make_request($url);
+        eval { $credential->apply($request) };
+        ok($@, "unsafe target $url rejected");
+        is($request->header('authorization'), undef, "rejected target $url has no Authorization header");
+        unlike($@, qr/\Q$secret\E/, "error for $url does not disclose token");
+    }
+};
+
 subtest 'sas appends token to query string' => sub {
     my $credential = Azure::SDK::Core::Credential::Sas->new(token => '?sv=2025&sig=xyz');
 

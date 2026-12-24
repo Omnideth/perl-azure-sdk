@@ -38,7 +38,7 @@ roadmap. Multiple documents remain only where their ownership differs:
 | [Public milestones](perl-azure-sdk-roadmap.md) | Release/milestone navigation | Retain; moved from docs root |
 | [Initial-release checklist](../initial-release-roadmap.md) | Near-complete first-release gates and remaining CPAN publication | Keep in docs root by maintainer choice |
 | [Implementation roadmap](implementation-roadmap.md) | Detailed service phases, transport blockers, and historical rollout evidence | Retain; current next steps corrected |
-| [Authentication roadmap](auth-roadmap.md) | Auth portfolio and client retrofit | Retain; precomputed-SAS gate closed, HTTP Shared Key hardening open |
+| [Authentication roadmap](auth-roadmap/auth-roadmap.md) | Auth portfolio and client retrofit (with [visual canvas](auth-roadmap/auth-roadmap.html)) | Retain; precomputed-SAS gate closed, HTTP Shared Key hardening open |
 | [Interoperability roadmap](interoperability-roadmap.md) | Cross-SDK/protocol concern register | Retain; scoped release evidence separated from future parity |
 | [Deferred-feature register](delayed-implementation-features.md) | Cross-service back-application and future v1 decisions | Retain; DF-008 closed |
 | [Emulator inventory](azure-emulatable-services.md) | Dated integration research and local-service constraints | Retain; not a current package-version catalog |

@@ -78,7 +78,19 @@ Use Perl's core process execution and environment variable support rather than a
 
 ## Perl-specific recommendation
 
-Mirror Python/.NET behavior where developer credentials keep trying, but hosted credentials fail fast once they are clearly the active environment and token acquisition fails.
+Mirror official Azure SDK behavior (locked in Step 2 Gates 2.4 and 2.7):
+
+- `EnvironmentCredential` owns service-principal env vars and fails fast with
+  `AuthenticationFailedError` when `AZURE_CLIENT_CERTIFICATE_PATH` is set (never
+  falling through to Managed Identity or CLI), noting Perl lacks a stdlib
+  X.509/PKCS#12 API and review is ongoing for the smallest dependency to add.
+- `WorkloadIdentityCredential` owns `AZURE_FEDERATED_TOKEN_FILE` next in the
+  chain.
+- `CredentialUnavailableError` continues to the next provider;
+  `AuthenticationFailedError` stops immediately on configured hosted/env
+  credentials and aggregates redacted per-provider causes when all providers
+  fail. Both inherit `Azure::SDK::Core::AuthenticationError` (no raw `body`
+  field; terminal in `Core::Policy::Retry`).
 
 ## 1. Specify Provider Selection
 
@@ -110,10 +122,13 @@ Gate: deterministic failure tests and the selected live flow pass before clients
 | --- | --- | --- | --- |
 | Namespace | `Azure::SDK::Identity::DefaultCredential` in the `Azure-SDK` distribution | `Azure::Identity::DefaultCredential` in a separate distribution | Python/.NET split Identity packaging, but Perl v1 keeps one CPAN namespace/release until independent Identity demand justifies a split. |
 | Discovery | Explicit portable provider list | Copy every IDE provider | Avoid platform coupling and ambiguous fallback. |
-| Failures | Stop on a broken selected hosted credential | Continue after every failure | Silent fallback can authenticate as the wrong identity. |
+| Failures | `CredentialUnavailableError` continues chain; `AuthenticationFailedError` (inheriting Core `AuthenticationError`, no `body`) stops on broken configured hosted/env credentials (including `AZURE_CLIENT_CERTIFICATE_PATH` in v1) | Continue after every failure, or subclass `Core::Error` / add public `TransientAuthenticationError` | Silent fallback can authenticate as the wrong identity; matches 6-of-6 official SDKs on 2-tier public continuation vs stop and 5-of-6 on separating auth errors from HTTP response errors. |
+| CLI subprocess contract | `az account get-access-token --output json --resource <res>` (preferring UTC `expires_on`, local-time fallback for `expiresOn`) and `azd auth token --output json --no-prompt --scope <scope>...` (RFC 3339 `expiresOn`), strict ASCII arg allowlists, 10s timeout, 1 MiB cap | `az --scope` only or naive `expiresOn` UTC parsing | Matches Python/.NET/JS compatibility across older `az` versions while avoiding the timezone-naive `expiresOn` bug; strict regex validation protects Windows `.cmd` execution. |
 
 ## Changelog
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-24 09:45:00 -06:00` | Merged Step 3 verified CLI (`az --resource` + `expires_on`/local `expiresOn`, `azd --no-prompt --scope` + RFC 3339, ASCII regex allowlists, 10s timeout, 1 MiB cap) and v1 Managed Identity host subset (IMDS + App Service/Functions/ACA) while retaining Gate 2.7 Option A. |
+| `2026-12-24 09:25:00 -06:00` | Applied locked Step 2 Gates 2.4 and 2.7: `EnvironmentCredential` owns service-principal env vars and fails fast on `AZURE_CLIENT_CERTIFICATE_PATH`, `WorkloadIdentityCredential` owns `AZURE_FEDERATED_TOKEN_FILE`, and chain continuation uses `CredentialUnavailableError` vs terminal `AuthenticationFailedError` (`Core::AuthenticationError`). |
 | `2026-12-12 23:15:56 -06:00` | Applied the Step 2.1 packaging decision to the chain name and documented the Core/Identity distribution boundary. |

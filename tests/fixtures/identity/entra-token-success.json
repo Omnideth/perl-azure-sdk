@@ -1,0 +1,24 @@
+{
+   "request" : {
+      "body" : "client_id=00000000-0000-0000-0000-000000000001&scope=https%3A%2F%2Fstorage.azure.com%2F.default&client_secret=synthetic-client-secret&grant_type=client_credentials",
+      "headers" : {
+         "content-type" : "application/x-www-form-urlencoded"
+      },
+      "method" : "POST",
+      "path_and_query" : "/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token"
+   },
+   "response" : {
+      "body" : {
+         "access_token" : "synthetic-entra-access-token-fixture",
+         "expires_in" : 3599,
+         "ext_expires_in" : 3599,
+         "refresh_in" : 1799,
+         "token_type" : "Bearer"
+      },
+      "headers" : {
+         "cache-control" : "no-store, no-cache",
+         "content-type" : "application/json; charset=utf-8"
+      },
+      "status" : 200
+   }
+}

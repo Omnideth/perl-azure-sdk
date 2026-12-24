@@ -10,6 +10,7 @@ use Test::More;
 
 use Azure::SDK::AppConfiguration::ConnectionString;
 use Azure::SDK::AppConfiguration::Hmac;
+use Azure::SDK::AppConfiguration::Uri;
 
 my $secret = encode_base64('app-configuration-test-secret', '');
 
@@ -87,6 +88,73 @@ subtest 'rejects ambiguous credentials and unsafe endpoints' => sub {
         my ($value, $pattern) = $invalid{$label}->@*;
         eval { Azure::SDK::AppConfiguration::ConnectionString->parse($value) };
         like($@, $pattern, "rejects $label");
+    }
+};
+
+subtest 'AppConfiguration::Uri enforces HTTPS outside loopback and rejects unsafe schemes' => sub {
+    for my $case (
+        [ 'https://sample.azconfig.io/',   'https://sample.azconfig.io' ],
+        [ 'https://sample.azconfig.io',    'https://sample.azconfig.io' ],
+        [ 'http://localhost:8483/',        'http://localhost:8483' ],
+        [ 'http://127.0.0.1:8483',         'http://127.0.0.1:8483' ],
+        [ 'http://[::1]:8483',             'http://[::1]:8483' ],
+    ) {
+        my ($input, $expected) = $case->@*;
+        my $uri = Azure::SDK::AppConfiguration::Uri->new(endpoint => $input);
+        is($uri->endpoint, $expected, "accepts and normalizes $input");
+    }
+
+    my %invalid = (
+        'remote plaintext http' => [
+            'http://sample.azconfig.io',
+            qr/Plain HTTP App Configuration URI endpoints must be loopback/,
+        ],
+        'non-loopback 127.0.0.2' => [
+            'http://127.0.0.2:8483',
+            qr/Plain HTTP App Configuration URI endpoints must be loopback/,
+        ],
+        'ftp scheme' => [
+            'ftp://sample.azconfig.io',
+            qr/must be an absolute http or https URI/,
+        ],
+        'file scheme' => [
+            'file://localhost',
+            qr/must be an absolute http or https URI/,
+        ],
+        'relative path' => [
+            '/kv',
+            qr/must be an absolute http or https URI/,
+        ],
+        'empty host' => [
+            'https://:443',
+            qr/must be an absolute http or https URI/,
+        ],
+        'userinfo' => [
+            'https://user:pass@sample.azconfig.io',
+            qr/must not include userinfo/,
+        ],
+        'path' => [
+            'https://sample.azconfig.io/store',
+            qr/must not include a path, query, or fragment/,
+        ],
+        'query' => [
+            'https://sample.azconfig.io?x=1',
+            qr/must not include a path, query, or fragment/,
+        ],
+        'fragment' => [
+            'https://sample.azconfig.io#frag',
+            qr/must not include a path, query, or fragment/,
+        ],
+        'control character' => [
+            "https://sample.azconfig.io\n",
+            qr/contains control characters/,
+        ],
+    );
+
+    for my $label (sort keys %invalid) {
+        my ($value, $pattern) = $invalid{$label}->@*;
+        eval { Azure::SDK::AppConfiguration::Uri->new(endpoint => $value) };
+        like($@, $pattern, "Uri rejects $label");
     }
 };
 

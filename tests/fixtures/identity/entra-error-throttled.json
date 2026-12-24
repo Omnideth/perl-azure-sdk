@@ -1,0 +1,27 @@
+{
+   "request" : {
+      "body" : "client_id=00000000-0000-0000-0000-000000000001&scope=https%3A%2F%2Fstorage.azure.com%2F.default&client_secret=synthetic-client-secret&grant_type=client_credentials",
+      "headers" : {
+         "content-type" : "application/x-www-form-urlencoded"
+      },
+      "method" : "POST",
+      "path_and_query" : "/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token"
+   },
+   "response" : {
+      "body" : {
+         "correlation_id" : "33333333-3333-3333-3333-333333333333",
+         "error" : "temporarily_unavailable",
+         "error_codes" : [
+            50196
+         ],
+         "error_description" : "AADSTS50196: The server terminated an operation because it encountered a client request loop or throttling condition.",
+         "timestamp" : "2026-12-16 21:00:00Z",
+         "trace_id" : "44444444-4444-4444-4444-444444444444"
+      },
+      "headers" : {
+         "content-type" : "application/json; charset=utf-8",
+         "retry-after" : "2"
+      },
+      "status" : 429
+   }
+}

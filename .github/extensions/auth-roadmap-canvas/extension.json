@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "perl-azure-sdk-auth-roadmap",
+      "displayName": "Auth Roadmap Canvas",
+      "description": "Visualizes the Perl Azure SDK authentication roadmap, step dependencies, current progress, and chosen vs. rejected architecture decision diagrams.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "roadmapPath": {
+            "type": "string",
+            "description": "Path to auth-roadmap.md (defaults to docs/plans/auth-roadmap/auth-roadmap.md)."
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Optional step number (1-10) to focus immediately."
+          },
+          "decisionId": {
+            "type": "string",
+            "description": "Optional decision ID (e.g., gate-2.1 through gate-2.7, step-1, step-5) to focus immediately."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "select_step",
+          "description": "Focuses a specific roadmap step (1-10) and opens its task checklist and decision diagrams.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
+            },
+            "required": ["step"]
+          }
+        },
+        {
+          "name": "focus_decision",
+          "description": "Opens the decision diagram view focused on a specific gate or step decision.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "decisionId": {
+                "type": "string",
+                "description": "Decision ID such as gate-2.1, gate-2.4, step-1, step-5, step-6, step-7, step-9."
+              }
+            },
+            "required": ["decisionId"]
+          }
+        },
+        {
+          "name": "propose_decision",
+          "description": "Highlights a proposed option on an open decision gate with rationale for side-by-side visual comparison.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "decisionId": {
+                "type": "string",
+                "description": "Decision ID (e.g., gate-2.4, gate-2.5, gate-2.6, gate-2.7)."
+              },
+              "optionId": {
+                "type": "string",
+                "description": "Option ID within that decision (e.g., opt-a, opt-b)."
+              },
+              "rationale": {
+                "type": "string",
+                "description": "Optional summary rationale shown in the live proposal banner."
+              }
+            },
+            "required": ["decisionId", "optionId"]
+          }
+        },
+        {
+          "name": "refresh_roadmap",
+          "description": "Re-reads auth-roadmap.md from disk to refresh live statuses, blockers, and task checkboxes."
+        }
+      ]
+    }
+  ]
+}

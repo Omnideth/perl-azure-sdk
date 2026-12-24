@@ -8,7 +8,7 @@ This register prevents shared capabilities and optional parity work from being
 forgotten after a service phase closes. Compatibility motivation stays in
 [`interoperability-roadmap.md`](interoperability-roadmap.md); this document owns
 implementation timing, dependencies, and back-application. Authentication
-architecture and ordering are defined in [`auth-roadmap.md`](auth-roadmap.md).
+architecture and ordering are defined in [`auth-roadmap.md`](auth-roadmap/auth-roadmap.md).
 
 ## Roadmap Overview
 

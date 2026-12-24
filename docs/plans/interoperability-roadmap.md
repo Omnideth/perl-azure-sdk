@@ -119,7 +119,7 @@ direct upsert in .NET, Python, Java, and JavaScript.
 Outcome: eligible clients accept the same practical authentication categories
 as the reference SDKs while preserving one auditable Core policy path.
 
-- [x] Define the Shared Key/HMAC, SAS delegation, Entra OAuth, and OIDC model in [`auth-roadmap.md`](auth-roadmap.md).
+- [x] Define the Shared Key/HMAC, SAS delegation, Entra OAuth, and OIDC model in [`auth-roadmap.md`](auth-roadmap/auth-roadmap.md).
 - [x] Select precomputed account/service SAS consumption for Blob, Queue, and
   Table as the initial-release interoperability slice.
 - [x] Implement precomputed SAS-bearing URLs, SAS credentials, and SAS

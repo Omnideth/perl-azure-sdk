@@ -16,13 +16,21 @@ class Azure::SDK::AppConfiguration::Uri {
     ADJUST {
         croak 'Azure::SDK::AppConfiguration::Uri requires an endpoint'
             unless defined $endpoint && !ref $endpoint && length $endpoint;
+        croak 'App Configuration URI endpoint contains control characters'
+            if $endpoint =~ /[\x00-\x1f\x7f]/;
         my $uri = URI->new($endpoint);
-        croak 'App Configuration URI endpoint must be absolute'
-            unless defined $uri->scheme && defined $uri->authority;
+        croak 'App Configuration URI endpoint must be an absolute http or https URI'
+            unless defined $uri->scheme && $uri->scheme =~ /\Ahttps?\z/
+            && defined $uri->host && length $uri->host;
+        croak 'App Configuration URI endpoint must not include userinfo'
+            if defined $uri->userinfo;
         croak 'App Configuration URI endpoint must not include a path, query, or fragment'
             unless ($uri->path // '') =~ m{\A/?\z}
             && !defined $uri->query
             && !defined $uri->fragment;
+        croak 'Plain HTTP App Configuration URI endpoints must be loopback'
+            if $uri->scheme eq 'http'
+            && $uri->host !~ /\A(?:localhost|127\.0\.0\.1|\[?::1\]?)\z/i;
         $endpoint = $uri->scheme . '://' . $uri->authority;
     }
 
@@ -217,7 +225,9 @@ service path on the configured origin.
 
 =head2 new
 
-Requires an absolute C<endpoint> without a path, query, or fragment.
+Requires an absolute C<https> C<endpoint> (or loopback C<http> endpoint for
+C<localhost>, C<127.0.0.1>, or C<::1>) with a host and without userinfo, a
+path, a query, or a fragment.
 
 =head1 METHODS
 

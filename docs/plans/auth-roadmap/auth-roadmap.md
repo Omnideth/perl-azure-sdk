@@ -9,21 +9,26 @@ bug fixes, and delivery sequence for the Perl Azure SDK. It covers Shared Key
 request signing, shared access signatures (SAS), and Microsoft Entra OAuth 2.0
 bearer authentication across current and future service clients.
 
-Public milestones live in [`perl-azure-sdk-roadmap.md`](perl-azure-sdk-roadmap.md),
+Public milestones live in [`perl-azure-sdk-roadmap.md`](../perl-azure-sdk-roadmap.md),
 deferred feature IDs and back-application status in
-[`delayed-implementation-features.md`](delayed-implementation-features.md),
-protocol differences in [`interoperability-roadmap.md`](interoperability-roadmap.md),
-implemented client behavior in [`current-auth-options.md`](../guides/current-auth-options.md),
-and initial-release evidence in [`initial-release-roadmap.md`](../initial-release-roadmap.md).
+[`delayed-implementation-features.md`](../delayed-implementation-features.md),
+protocol differences in [`interoperability-roadmap.md`](../interoperability-roadmap.md),
+implemented client behavior in [`current-auth-options.md`](../../guides/current-auth-options.md),
+and initial-release evidence in [`initial-release-roadmap.md`](../../initial-release-roadmap.md).
+
+Visual roadmap and decision canvases:
+
+- **Interactive HTML Canvas**: [`auth-roadmap.html`](auth-roadmap.html) — self-contained browser/preview view with dependency graph, progress status, and chosen vs. rejected architecture diagrams.
+- **Copilot Extension Canvas**: `perl-azure-sdk-auth-roadmap` in [`.github/extensions/auth-roadmap-canvas/extension.mjs`](../../../.github/extensions/auth-roadmap-canvas/extension.mjs) — live VS Code / Copilot side-panel that parses this file and supports interactive proposal comparisons.
 
 ## Roadmap Overview
 
 | Step # | Name | Blocker | Status |
 | --- | --- | --- | --- |
 | 1 | [Lock authentication model and completed baseline](#1-lock-authentication-model-and-completed-baseline) | - | ✅ Done |
-| 2 | [Resolve Entra architecture and packaging decisions](#2-resolve-entra-architecture-and-packaging-decisions) | 1 | 🟡 In progress |
-| 3 | [Verify Azure protocol, claims, and host-environment contracts](#3-verify-azure-protocol-claims-and-host-environment-contracts) | 1 | ⬜ Planned |
-| 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ⛔ Blocked |
+| 2 | [Resolve Entra architecture and packaging decisions](#2-resolve-entra-architecture-and-packaging-decisions) | 1 | ✅ Done |
+| 3 | [Verify Azure protocol, claims, and host-environment contracts](#3-verify-azure-protocol-claims-and-host-environment-contracts) | 1 | ✅ Done |
+| 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | 🟡 In progress |
 | 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | 🟡 In progress |
 | 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ⛔ Blocked |
 | 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⛔ Blocked |
@@ -86,7 +91,7 @@ flowchart LR
 ### Completed Initial-Release Baseline
 
 The following scope is implemented and confirmed for the first public release
-(maintainer confirmed [initial-release Step 5](../initial-release-roadmap.md#5-validate-against-live-azure)
+(maintainer confirmed [initial-release Step 5](../../initial-release-roadmap.md#5-validate-against-live-azure)
 on 2026-11-06):
 
 - **Shared Key / HMAC**: Blob, Queue, and Table Shared Key signing policies;
@@ -161,10 +166,16 @@ my $blobs_entra = Azure::SDK::Storage::Blobs->new(
 | Token contract | Separate Core `TokenCredential->get_token($context)` with `TokenRequestContext` + `AccessToken`; retain `token_type` while the v1 policy accepts Bearer only | Python-style direct keywords, or overload `Azure::SDK::Core::Credential->apply($request)` | A request object is extensible and normalizable like .NET; `apply` cannot accept service-owned scopes or drive CAE. Python's standard policy is Bearer-only, while .NET's richer token model supports PoP; v1 records the scheme without claiming unimplemented PoP support. |
 | Claims & CAE | Support `401` `WWW-Authenticate` `claims` challenge with single cache-bypass retry | Ignore `WWW-Authenticate` and fail on every `401` | Enterprise Entra tenants with CAE/Conditional Access fail valid tokens when claims step-up is requested |
 | Concurrency & caching | Per-credential in-memory cache with normalized context key, `refresh_on`/5-minute expiry skew, and `$$` PID invalidation | Policy-only cache; mutex/shared cache; persistent disk cache; mirrored Python/.NET multi-layer cache in v1 | Provider-owned caching is .NET-like and can sit behind stable `get_token`; Python's 5-minute policy skew is adopted. Extra policy/MSAL-style/persistent layers add little v1 functionality and may be added later without changing callers. Perl 5.42 sync `class` objects are not safely ithread-shareable; disk caches expand secret-at-rest risk. |
-| Certificate crypto | Defer `ClientCertificateCredential` from initial Entra slice, then evaluate existing `Net::SSLeay` vs `CryptX` + PKCS#12 | Require `CryptX` up front for all Entra credentials | `CryptX` does not parse PKCS#12 (`.pfx`) and adds XS build weight, whereas `ClientSecret` and `WorkloadIdentity` need zero new XS dependencies |
-| Managed Identity scope | Implement explicit host subset first (IMDS + App Service/Functions/ACA), add Arc/Service Fabric only with dedicated security tests | Claim universal Managed Identity from IMDS alone | Five+ Azure host protocols differ in headers, TLS, retries, and local-file challenges; Arc requires strict file-path allowlisting |
+| Certificate crypto & v1 credential slice | Ship zero-new-XS v1 slice (`ClientSecret`, `WorkloadIdentity`, `Environment`, `ManagedIdentity`, CLI); fail fast in `EnvironmentCredential` when `AZURE_CLIENT_CERTIFICATE_PATH` is set (noting lack of Perl stdlib X.509/PKCS#12 and ongoing smallest-dependency review); defer `ClientCertificateCredential` and Gate 2.5 to Phase 2 / post-v1 | Include `ClientCertificateCredential` in v1 with `Net::SSLeay` or `CryptX` + PKCS#12 | Verified symbol inspection of `Net::SSLeay` (`1.94` local / `1.96` CPAN) confirms PEM, PKCS#12 (`P_PKCS12_load_file`), `X509_digest`, `x5c`, and `RAND_bytes`, **but no raw message/JWT signing API** (`EVP_DigestSign*`/`EVP_Sign*`/`RSA_sign` absent). Deferring avoids new XS signing dependencies (`CryptX` vs `Crypt::OpenSSL::RSA`) in v1; `EnvironmentCredential` owns service-principal env vars while `WorkloadIdentityCredential` owns `AZURE_FEDERATED_TOKEN_FILE`. |
+| `ClientOptions->credential` rules | Strictly reject any non-undef `ClientOptions->credential` on service clients (`Blobs`, `Queues`, `Tables`, `AppConfiguration`); keep `ClientOptions->credential` strictly for low-level `Azure::SDK::Core` `apply` credentials (rejecting `TokenCredential`) | Silent constructor override, or fallback to `ClientOptions->credential` when unambiguous | Matches all 6 official Azure SDKs (.NET, Python, JS/TS, Java, Go, Rust), prevents silent credential drops or cross-service mis-scoping, and avoids passing `TokenCredential` into scope-less `Core` |
+| Identity error taxonomy | Core-owned standalone `Azure::SDK::Core::AuthenticationError` base (no `body` field) with 2-tier public `CredentialUnavailableError` (chain continues) + `AuthenticationFailedError` (chain fails fast, redacted aggregate causes), internal identity-pipeline HTTP retries, and terminal `Core::Policy::Retry` guard | Subclass `Core::Error` directly (Python-style), or expose a 3-tier public `TransientAuthenticationError` | Matches 6-of-6 official SDKs on 2-tier public errors + internal HTTP pipeline retries and 5-of-6 (.NET, JS/TS, Java, Go, Rust) on keeping auth errors separate from HTTP response errors (Python is the one SDK that subclasses `HttpResponseError`); structurally eliminates raw token-body leakage and prevents `Policy::Retry` double-retry loops while preserving Gate 2.1's `Identity -> Core` boundary |
+| Managed Identity scope | Ship IMDS + App Service / Azure Functions / Container Apps in v1; defer Azure Arc, Cloud Shell, and Service Fabric to Phase 2 / post-v1 | Include Azure Arc in v1 or claim universal Managed Identity from IMDS alone | Five+ Azure host protocols differ in headers, selector query names (`msi_res_id` on IMDS vs `mi_res_id` on App Service/ACA), retries, and local-file challenges; deferring Arc/Cloud Shell/Service Fabric ships primary Azure hosts cleanly without OS-specific `.key` file allowlist surface in v1 |
+| App Configuration Entra audience | Match .NET/Python right-to-left `appconfig`/`azconfig` host-label derivation (`https://azconfig.io/.default`, `https://appconfig.azure.com/.default`, sovereign equivalents) with `https://appconfig.azure.com/.default` fallback plus optional explicit `audience` override | Hardcoded cloud-table lookup only or challenge-based discovery | Handles classic `*.azconfig.*`, newer regional `*.appconfig.azure.*`, and sovereign clouds without a brittle cloud map while letting custom DNS/Private Link/loopback callers pass an explicit `audience` override |
+| Storage User-Delegation SAS scope | Include Blob (`2018-11-09`+), Queue (`2025-07-05`+), and Table (`2025-07-05`+) in Step 9 on our pinned `2025-11-05` REST version | Restrict Step 9 to Blob only or mark Table unsupported | Primary Microsoft Learn docs confirm REST `2025-07-05` added identical `POST /?restype=service&comp=userdelegationkey` XML for Queue (`q`) and Table (`t`), matching our pinned `2025-11-05` version across all three Storage clients |
 | CLI subprocess on Windows | Explicit Win32 `.cmd`/arg-safety + bounded timeout contract, or opt-in/explicitly tested Win32 support | Naive `open '-|', 'az', ...` + `alarm` | On Windows `az` is `az.cmd`; `cmd.exe` metacharacter quoting and non-interruptible pipes break naive POSIX patterns |
 | Emulator vs live validation | Offline mock Entra/IMDS servers + live Azure RBAC gates; optional Azurite HTTPS `--oauth basic` smoke check | Rely on Azurite or App Config emulator for Entra claims | Azurite does minimal JWT checks without Entra signatures/RBAC; App Config emulator performs no auth |
+| Aspire Entra mocking (`Target=emulator`) | Run a local loopback mock Entra OAuth 2.0 / IMDS / CAE `401 WWW-Authenticate` HTTP stub inside Aspire `dotnet test` suites; label it wire/process integration, not RBAC proof | Call live Entra from CI `dotnet test` or skip Aspire-level Entra integration | Aspire has no Entra emulator; loopback mocking exercises real Perl child processes, Aspire env injection, and CAE claims challenges deterministically at $0 while keeping live RBAC in opt-in `Target=live` |
+| Aspire live Entra provisioning (`Target=live`) | Keep `Target=live` wired to manually created disposable `perlsdklive*` endpoints with masked dashboard/user-secret inputs (or explicitly SKU-pinned IaC) | Let Aspire `AddAzureAppConfiguration()` auto-provision default resources during tests | Aspire's default App Configuration SKU is Standard (~$36/mo if left running), whereas disposable Free-tier App Configuration + Standard GPv2 LRS Storage costs $0 to pennies per campaign |
 
 ## 1. Lock Authentication Model And Completed Baseline
 
@@ -172,7 +183,7 @@ Outcome: contributors share one exact vocabulary across Shared Key, SAS, Entra
 OAuth 2.0, OIDC assertions, and CAE claims challenges, and completed release
 evidence is preserved without overclaiming unimplemented modes.
 
-Affected files and components: `docs/plans/auth-roadmap.md`,
+Affected files and components: `docs/plans/auth-roadmap/auth-roadmap.md`,
 `docs/guides/current-auth-options.md`, `docs/plans/delayed-implementation-features.md`,
 and `docs/initial-release-roadmap.md`.
 
@@ -208,15 +219,16 @@ Gate: met. Subsequent research and decision steps start from this baseline.
 Outcome: every architectural fork that would cause rework across Core, Identity,
 and service clients is settled in writing before implementation begins.
 
-Status: 🟡 In progress. Gates 2.1-2.3 are closed; four contract decisions remain open.
+Status: ✅ Done. All six v1 gates (2.1-2.4, 2.6-2.7) are locked; Gate 2.5 is
+deferred to [Phase 2 / Post-v1 Deferred Work](#phase-2--post-v1-deferred-work).
 
 Affected files and components: `Makefile.PL`, `cpanfile`,
 `docs/plans/03-identity-credentials.md`, `docs/plans/04-default-credential-chain.md`,
-and `docs/plans/auth-roadmap.md`.
+and `docs/plans/auth-roadmap/auth-roadmap.md`.
 
 - [x] Decide Identity namespace and distribution layout:
   `Azure::SDK::Identity::*` inside `Azure-SDK` (matching the repo baseline in
-  [`roadmap.md`](roadmap.md)); reject top-level `Azure::Identity::*` as a v1
+  [`roadmap.md`](../roadmap.md)); reject top-level `Azure::Identity::*` as a v1
   separate CPAN distribution because it adds PAUSE namespace and split-release
   coordination before independent demand exists. Keep shared token contracts in
   `Azure::SDK::Core`, mirroring Python/.NET's `azure.core` / `Azure.Core`
@@ -240,35 +252,61 @@ and `docs/plans/auth-roadmap.md`.
   MSAL/persistent-cache library is in scope. The Bearer policy, a shared-cache
   adapter, or explicit persistent cache may be added behind `get_token` later
   without changing callers; persistence must never become implicit.
-- [ ] Decide initial Entra v1 credential slice: confirm starting with
-  zero-new-XS-dependency providers (`ClientSecretCredential`,
+- [x] Decide initial Entra v1 credential slice (Gate 2.4 — **Option A locked**):
+  ship zero-new-XS-dependency providers (`ClientSecretCredential`,
   `WorkloadIdentityCredential`, `EnvironmentCredential`, selected
-  `ManagedIdentityCredential` hosts, CLI credentials) and explicitly decide
-  whether `ClientCertificateCredential` ships in v1 or post-v1.
-- [ ] If `ClientCertificateCredential` is in scope, decide crypto backend:
-  reuse already-required `Net::SSLeay` (OpenSSL X.509/PKCS#12/RSA/CSPRNG)
-  versus adding `CryptX` plus a PKCS#12 parser, verified on Windows and Linux.
-- [ ] Define `ClientOptions->credential` versus service-constructor `credential`
-  precedence/rejection rules so no client silently ignores a supplied credential.
-- [ ] Define identity error taxonomy: separate `CredentialUnavailableError`
-  (chain continues), `TransientAuthenticationError` (retriable inside identity
-  pipeline), and `AuthenticationFailedError` (terminal, fail-fast in chain).
+  `ManagedIdentityCredential` hosts, CLI credentials) and defer
+  `ClientCertificateCredential` (and Gate 2.5 crypto backend selection) to
+  [Phase 2 / Post-v1 Deferred Work](#phase-2--post-v1-deferred-work).
+  `EnvironmentCredential` owns service-principal env vars (while
+  `WorkloadIdentityCredential` owns `AZURE_FEDERATED_TOKEN_FILE`) and fails
+  fast with a terminal `AuthenticationFailedError` when
+  `AZURE_CLIENT_CERTIFICATE_PATH` is set (never silently falling through in
+  `DefaultCredential`), noting that Perl lacks a stdlib X.509/PKCS#12 API and
+  review is ongoing for the smallest dependency to add. Rejected including
+  `ClientCertificateCredential` in v1 to avoid blocking Entra on OpenSSL 3.x /
+  PKCS#12 Win32+Linux verification and extra XS build weight.
+- [x] Define `ClientOptions->credential` versus service-constructor `credential`
+  precedence/rejection rules (Gate 2.6 — **Option A locked**): strictly reject
+  any non-undef `ClientOptions->credential` on service clients (`Blobs`,
+  `Queues`, `Tables`, `AppConfiguration`) with a clear `croak` directing callers
+  to the constructor parameter; keep `ClientOptions->credential` strictly for
+  low-level `Azure::SDK::Core` request-applying credentials (and reject
+  `TokenCredential` there because `Core` has no service scopes). Matches all 6
+  official Azure SDKs and rejects silent override or ambiguous fallback.
+- [x] Define identity error taxonomy and service `Core::Policy::Retry` boundary
+  (Gate 2.7 — **Option A locked**): introduce Core-owned
+  `Azure::SDK::Core::AuthenticationError` base (with no raw `body` field,
+  structurally preventing token-endpoint body leakage and preserving Gate 2.1's
+  one-way `Identity -> Core` boundary), 2-tier public identity exceptions
+  `Azure::SDK::Identity::CredentialUnavailableError` (chain continues) and
+  `Azure::SDK::Identity::AuthenticationFailedError` (chain fails fast; carries
+  redacted aggregate causes when all providers fail), internal identity-pipeline
+  HTTP retries (`429`/`5xx`/network/IMDS `404`/`410`), and a Step 4 guard in
+  `Core::Policy::Retry` treating `Core::AuthenticationError` as terminal.
+  Matches 6-of-6 official SDKs on 2-tier public errors + internal pipeline
+  retries and 5-of-6 (.NET, JS/TS, Java, Go, Rust) on keeping auth errors
+  separate from REST HTTP response errors; rejected direct `Core::Error`
+  subclassing (Python-style `body` inheritance/REST catch mixing) and a public
+  3-tier `TransientAuthenticationError`.
 
 Constraints: preserve Perl 5.42+ compatibility, minimal CPAN installation
 friction on Windows/Linux/macOS, and strict secret redaction across all error
 and token objects.
 
 Alternatives: implementing `ClientCertificateCredential` first with `CryptX`
-was weighed against shipping zero-new-XS credentials first; deferring or using
-existing `Net::SSLeay` avoids blocking Entra on Windows XS packaging and missing
-PKCS#12 support in `CryptX`.
+was weighed against shipping zero-new-XS credentials first; deferring
+`ClientCertificateCredential` (and its crypto backend decision, Gate 2.5) to
+Phase 2 / post-v1 avoids blocking Entra v1 on Windows XS packaging, OpenSSL 3.x
+legacy-PFX behavior, and missing PKCS#12 support in `CryptX`.
 
-Focused validation: design review checklist confirming every item above has one
-recorded decision in `03-identity-credentials.md`, `04-default-credential-chain.md`,
-and this roadmap with no unresolved "TBD" choices.
+Focused validation: design review checklist confirming every v1 gate (2.1-2.4,
+2.6-2.7) has one recorded decision in `03-identity-credentials.md`,
+`04-default-credential-chain.md`, and this roadmap with no unresolved "TBD"
+choices (Gate 2.5 tracked under Phase 2 / Post-v1 Deferred Work).
 
-Gate: all seven decisions recorded with chosen option and rejection rationale;
-Steps 4 and 6 may begin once Step 3 also closes.
+Gate: met. All six v1 decisions (Gates 2.1-2.4, 2.6-2.7) are locked and Gate 2.5
+is deferred to Phase 2; Steps 4 and 6 unblock once Step 3 closes.
 
 [Back to roadmap overview](#roadmap-overview)
 
@@ -279,64 +317,146 @@ requests, CAE claims challenges, Managed Identity hosts, CLI tools, and
 user-delegation SAS are verified against official Microsoft docs and reference
 SDKs before writing code.
 
-Affected files and components: `docs/plans/auth-roadmap.md`,
+Status: ✅ Done. All eight wire contracts are verified against Microsoft Learn
+and official Azure SDKs (.NET, Python, JS/TS, Rust); synthetic fixtures are
+recorded under `tests/fixtures/identity/`.
+
+Affected files and components: `docs/plans/auth-roadmap/auth-roadmap.md`,
 `docs/plans/03-identity-credentials.md`, `docs/plans/04-default-credential-chain.md`,
-and test fixtures under `tests/fixtures/`.
+and `tests/fixtures/identity/*.json`.
 
-- [ ] Verify Storage Bearer REST requirements across Blob, Queue, and Table:
-  exact required headers (`Authorization: Bearer`, `x-ms-date` refreshed per
-  try, `x-ms-version >= 2017-11-09` for Blob/Queue and `>= 2020-12-06` for
-  Table), scope (`https://storage.azure.com/.default` across public and
-  sovereign clouds, authority host changes per cloud), and data-plane RBAC roles.
-- [ ] Verify App Configuration Bearer REST requirements: supported audiences
-  (`https://appconfig.azure.com/.default`, per-store
-  `https://<store>.azconfig.io/.default`, sovereign cloud equivalents),
-  `WWW-Authenticate` challenge format, and compatibility with pinned API
-  versions (`1.0` and `2023-10-01`).
-- [ ] Verify `401` `WWW-Authenticate` Bearer challenge parsing rules:
-  Continuous Access Evaluation `claims="<base64-json>"` decoding, multi-tenant
-  `authorization_uri` tenant extraction, error codes (`insufficient_claims`,
-  `invalid_token`), and single-retry loop guard.
-- [ ] Verify Entra OAuth 2.0 `/oauth2/v2.0/token` request and response schemas:
-  form-encoded grant types (`client_credentials`, `client_assertion` JWT-bearer),
-  `expires_in` / `refresh_in` (proactive refresh), RFC 6749 error payloads
-  (`error`, `error_description`, `error_codes`, `correlation_id`), and sovereign
-  authority hosts (`login.microsoftonline.com`, `login.microsoftonline.us`,
-  `login.chinacloudapi.cn`).
-- [ ] Verify Managed Identity wire protocols and choose v1 host subset:
-  - IMDS (`http://169.254.169.254/metadata/identity/oauth2/token`,
-    `Metadata: true`, `api-version=2018-02-01`, v1 `resource` parameter stripping
-    `/.default`, retry on `404`/`410`/`429`/`5xx`, bypass HTTP proxy);
-  - App Service / Azure Functions / Container Apps (`IDENTITY_ENDPOINT` +
-    `IDENTITY_HEADER`, `X-IDENTITY-HEADER`, `api-version=2019-08-01`);
-  - Azure Arc (`IMDS_ENDPOINT`/`IDENTITY_ENDPOINT`, 2-step `WWW-Authenticate`
-    local `.key` file read with strict directory allowlist);
-  - Cloud Shell / Service Fabric (mark deferred unless selected).
-- [ ] Verify Workload Identity (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
-  `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_AUTHORITY_HOST`): projected token file
-  re-read on refresh, max file size cap, and symlink handling.
-- [ ] Verify `az` (`AzureCliCredential`) and `azd` (`AzureDeveloperCliCredential`)
-  invocations across POSIX and Windows (`MSWin32`): `.cmd` batch resolution,
-  argument-injection prevention without shell interpolation, bounded execution
-  timeout and stdout/stderr caps, and `expires_on` epoch parsing (avoiding
-  timezone-less `expiresOn` pitfalls).
-- [ ] Verify Storage User-Delegation SAS contract per service: confirm exact
-  REST versions for Blob and Queue (and confirm Table Storage has no Get User
-  Delegation Key API so Table is not falsely promised).
+- [x] Verify Storage Bearer REST requirements across Blob, Queue, and Table:
+  `Authorization: Bearer <token>`, `x-ms-version >= 2017-11-09` across all
+  three services (our clients pin `2025-11-05`), and `x-ms-date` (RFC 1123 UTC
+  refreshed per try as safe Storage REST practice). Resource scope stays
+  `https://storage.azure.com/.default` across public, US Government, and China
+  clouds (only authority host changes). Built-in data-plane RBAC roles:
+  `Storage Blob Data {Reader, Contributor, Owner}`,
+  `Storage Queue Data {Reader, Contributor, Message Processor, Message Sender}`,
+  and `Storage Table Data {Reader, Contributor}`.
+- [x] Verify App Configuration Bearer REST requirements: match .NET
+  (`ConfigurationClientOptions.cs`) and Python (`AzureAppConfigurationClient`)
+  right-to-left host-label derivation anchored on exact `appconfig`/`azconfig`
+  labels (`<store>.azconfig.io` → `https://azconfig.io/.default`,
+  `<store>.<region>.appconfig.azure.com` → `https://appconfig.azure.com/.default`,
+  plus `.us`/`.cn` sovereign equivalents and `https://appconfig.azure.com/.default`
+  fallback), paired with an optional explicit `audience` constructor override
+  for custom DNS, Private Link, sovereign, and loopback endpoints. Documented
+  401 challenge format is `WWW-Authenticate: HMAC-SHA256, Bearer` /
+  `HMAC-SHA256, Bearer error="invalid_token", error_description="..."`.
+  Compatible with `api-version=1.0` (KV/labels) and `2023-10-01` (snapshots).
+  Built-in roles: `App Configuration Data Reader` and `App Configuration Data Owner`.
+- [x] Verify `401` `WWW-Authenticate` Bearer challenge parsing rules:
+  parse case-insensitive scheme/parameter names with quoted and unquoted values
+  across single or combined `WWW-Authenticate` headers; trigger CAE retry on
+  `error="insufficient_claims"` (`invalid_token` alone does not enter CAE loop);
+  decode `claims` using standard Base64 and URL-safe Base64 (padding-tolerant)
+  into UTF-8 JSON passed via `TokenRequestContext->claims`; optionally extract
+  tenant from first path segment of validated `authorization_uri`; enforce at
+  most one challenge retry per policy invocation; support merging CAE
+  capability `{"access_token":{"xms_cc":{"values":["cp1"]}}}` into form
+  `claims` when CAE is enabled.
+- [x] Verify Entra OAuth 2.0 `/oauth2/v2.0/token` request and response schemas:
+  `POST https://<authority>/<tenant>/oauth2/v2.0/token` with
+  `Content-Type: application/x-www-form-urlencoded`, supporting
+  `grant_type=client_credentials` (`client_id`, `scope`, `client_secret` or
+  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
+  + `client_assertion`, optional `claims` JSON). Response fields: `token_type`,
+  `expires_in`, `access_token`, optional `ext_expires_in` and `refresh_in`
+  (honor `refresh_in` when present, else 5-minute expiry skew per Gate 2.3).
+  RFC 6749 error JSON (`error`, `error_description`, `error_codes`, `timestamp`,
+  `trace_id`, `correlation_id`, optional `error_uri`). Transient retry statuses:
+  `408, 429, 500, 502, 503, 504` honoring `Retry-After`; terminal: `400, 401, 403`.
+  Allowlisted authority hosts: `login.microsoftonline.com` (public),
+  `login.microsoftonline.us` (US Gov), `login.partner.microsoftonline.cn`
+  (China canonical; accept legacy alias `login.chinacloudapi.cn`). Strict ASCII
+  validation: tenant `^[A-Za-z0-9.-]+$`, scope `^[A-Za-z0-9_.:/-]+$`.
+- [x] Verify Managed Identity wire protocols and lock v1 host subset (**IMDS +
+  App Service / Functions / Container Apps**; defer Azure Arc, Cloud Shell, and
+  Service Fabric to Phase 2 / post-v1):
+  - **IMDS (v1):** `GET http://169.254.169.254/metadata/identity/oauth2/token`,
+    header `Metadata: true`, `api-version=2018-02-01`, single-scope `resource`
+    (strip exact trailing `/.default`; reject multi-scope), optional selector
+    `client_id` / `object_id` / **`msi_res_id`** (not `mi_res_id`), bypass HTTP
+    proxy (`proxy => undef`), retry `404, 410, 429, 5xx` (longer backoff for
+    `410` up to ~70s), 1s connect probe in `DefaultCredential` (2s standalone).
+    Response returns string `expires_on` epoch seconds and `access_token`.
+  - **App Service / Functions / Container Apps (v1):** env vars
+    `IDENTITY_ENDPOINT` + `IDENTITY_HEADER`, `GET` with header
+    `X-IDENTITY-HEADER`, `api-version=2019-08-01`, `resource`, optional
+    selector `client_id` / `mi_res_id` / `object_id` (or `principal_id`),
+    response `expires_on` epoch-seconds string (tolerating ISO-8601 datetime
+    like .NET).
+  - **Deferred post-v1:** Azure Arc (`IMDS_ENDPOINT` + `IDENTITY_ENDPOINT`,
+    2-step `401 WWW-Authenticate: Basic realm=<path>` local `.key` read from
+    `/var/opt/azcmagent/tokens` or `%ProgramData%\AzureConnectedMachineAgent\Tokens`),
+    Cloud Shell (`POST MSI_ENDPOINT`), and Service Fabric
+    (`IDENTITY_SERVER_THUMBPRINT`, `Secret` header, `2019-07-01-preview`).
+- [x] Verify Workload Identity (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+  `AZURE_FEDERATED_TOKEN_FILE`, optional `AZURE_AUTHORITY_HOST`): read projected
+  UTF-8 token file on demand with 5-minute file-content cache (matching .NET)
+  and bounded read cap (64 KiB), sending token as URL-encoded `client_assertion`
+  to `/oauth2/v2.0/token`. Do **not** reject symlinks on
+  `AZURE_FEDERATED_TOKEN_FILE` because Kubernetes projected ServiceAccount
+  token volumes rotate tokens atomically via `..data` symlinks.
+- [x] Verify `az` (`AzureCliCredential`) and `azd` (`AzureDeveloperCliCredential`)
+  invocations across POSIX and Windows (`MSWin32`):
+  - `az`: `az account get-access-token --output json --resource <resource> [--tenant <tid>]`
+    (single scope stripping trailing `/.default`, matching Python/.NET/JS for
+    broadest CLI version compatibility). Prefer integer UTC `expires_on` (added
+    in `az` 2.54.0); if absent, parse legacy `expiresOn` in **local time**
+    (never UTC). Missing executable or login-required stderr without `AADSTS`
+    raises `CredentialUnavailableError`.
+  - `azd`: `azd auth token --output json --no-prompt --scope <scope> [--scope ...] [--tenant-id <tid>]`,
+    returning `{"token":"...","expiresOn":"<RFC3339>"}` (parse `Z` or offset).
+    Missing executable or `azd auth login` required without `AADSTS` raises
+    `CredentialUnavailableError`.
+  - Cross-platform security: validate scope/resource (`^[A-Za-z0-9_.:/-]+$`)
+    and tenant (`^[A-Za-z0-9.-]+$`) before process execution; avoid shell
+    interpolation on POSIX; on Windows (`MSWin32`), resolve `.exe`/`.cmd` via
+    `PATH` (with standard Azure CLI Program Files fallback) and never pass
+    unvalidated args through `cmd.exe`; enforce default 10s wall-clock timeout
+    and 1 MiB output cap; never log raw stdout/stderr or tokens.
+- [x] Verify Storage User-Delegation SAS contract per service: REST `2025-07-05`
+  added `POST /?restype=service&comp=userdelegationkey` (`<KeyInfo>` →
+  `<UserDelegationKey>`) for **both Queue (`SignedService=q`) and Table
+  (`SignedService=t`)** in addition to Blob (`>= 2018-11-09`,
+  `SignedService=b`). Because all three Perl Storage clients already pin
+  `API_VERSION => '2025-11-05'`, Blob, Queue, and Table are all eligible for
+  User-Delegation SAS in Step 9 (least-privilege roles: `Storage {Blob, Queue,
+  Table} Delegator`).
 
-Constraints: verify against primary Microsoft Learn specifications and at least
-one official Azure SDK (.NET, Python, or Rust), never from emulator behavior.
+### Verified Wire Protocol Matrix
+
+| Surface | Endpoint / Command | Key Headers & Params | Status / Expiry / Retry |
+| --- | --- | --- | --- |
+| Entra v2 token | `POST https://<authority>/<tenant>/oauth2/v2.0/token` | `application/x-www-form-urlencoded`; `grant_type=client_credentials`, `scope`, `client_secret` or `client_assertion` + `jwt-bearer`, optional `claims` | `200` `expires_in` / optional `refresh_in`; retry `408, 429, 500, 502, 503, 504` (`Retry-After`); terminal `400, 401, 403` |
+| Storage Bearer (Blob/Queue/Table) | `https://<acct>.{blob,queue,table}.core.windows.net/...` | `Authorization: Bearer <token>`, `x-ms-version: 2025-11-05` (`>= 2017-11-09`), per-try `x-ms-date` | Scope `https://storage.azure.com/.default` across public & sovereign clouds |
+| App Config Bearer | `https://<store>.azconfig.io/...` (or regional/sovereign) | `Authorization: Bearer <token>`; `api-version=1.0` (KV/labels), `2023-10-01` (snapshots) | Right-to-left `appconfig`/`azconfig` host derivation + `https://appconfig.azure.com/.default` fallback + optional `audience` override |
+| CAE `401` challenge | Any Azure data-plane `401` response | `WWW-Authenticate: Bearer ... error="insufficient_claims", claims="<base64-json>"` | Base64/Base64url decode UTF-8 JSON → bypass cache → single retry per call |
+| IMDS (v1) | `GET http://169.254.169.254/metadata/identity/oauth2/token` | `Metadata: true`; `api-version=2018-02-01`, `resource`, optional `client_id`/`object_id`/`msi_res_id`; `proxy => undef` | `expires_on` epoch string; retry `404, 410` (up to ~70s), `429, 5xx`; 1s probe in chain |
+| App Service / Functions / ACA (v1) | `GET $ENV{IDENTITY_ENDPOINT}` | `X-IDENTITY-HEADER: $ENV{IDENTITY_HEADER}`; `api-version=2019-08-01`, `resource`, optional `client_id`/`mi_res_id`/`object_id` | `expires_on` epoch string (tolerate ISO-8601 datetime) |
+| Azure CLI (`az`) | `az account get-access-token --output json --resource <res> [--tenant <tid>]` | Strict regex allowlist on `<res>`/`<tid>`; 10s timeout; 1 MiB cap | Prefer UTC integer `expires_on` (`az >= 2.54.0`); local-time fallback for `expiresOn` |
+| Azure Developer CLI (`azd`) | `azd auth token --output json --no-prompt --scope <scope>... [--tenant-id <tid>]` | Strict regex allowlist on `<scope>`/`<tid>`; 10s timeout; 1 MiB cap | `token` + RFC 3339 `expiresOn` (`Z` or offset) |
+| Storage UD-Key (Blob/Queue/Table) | `POST /?restype=service&comp=userdelegationkey` | `Authorization: Bearer <token>`, `x-ms-version: 2025-11-05` (`>= 2018-11-09` Blob, `>= 2025-07-05` Queue/Table) | `200` XML `<UserDelegationKey>` (`SignedService` = `b`, `q`, or `t`) |
+
+Constraints: verified against primary Microsoft Learn specifications and
+official Azure SDKs (.NET, Python, JS/TS, Rust), never from emulator behavior.
 
 Alternatives: discovering protocol quirks during implementation creates churn
 across transport, retry, and client code; capturing wire fixtures up front keeps
 Steps 4, 6, and 7 deterministic.
 
-Focused validation: recorded protocol table and synthetic wire fixtures covering
-valid tokens, RFC 6749 errors, `WWW-Authenticate` CAE claims challenges, IMDS
-`404`/`410` retries, and `az` JSON output.
+Focused validation: recorded protocol table above and synthetic wire fixtures
+under `tests/fixtures/identity/` (`entra-token-success.json`,
+`entra-error-invalid-client.json`, `entra-error-throttled.json`,
+`cae-claims-challenge-401.json`, `imds-token-success.json`,
+`imds-retry-404-410.json`, `appservice-aca-token-success.json`,
+`cli-az-and-azd-output.json`).
 
-Gate: every wire contract above is documented with exact headers, status codes,
-and selected v1 host/service scope.
+Gate: met. Every wire contract above is documented with exact headers, status
+codes, selected v1 host/service scope, and synthetic fixtures; Step 4 is now
+unblocked.
 
 [Back to roadmap overview](#roadmap-overview)
 
@@ -346,7 +466,7 @@ Outcome: existing Core and service-client defects that would cause insecure or
 broken Entra authentication are fixed and regression-tested before any identity
 provider is built.
 
-Status: ⛔ Blocked on Steps 2 and 3.
+Status: 🟡 In progress (2/6 complete; Steps 2 and 3 are done).
 
 Affected files and components:
 `src/lib/Azure/SDK/Core/Credential/StaticToken.pm`,
@@ -354,15 +474,16 @@ Affected files and components:
 `src/lib/Azure/SDK/Core/Transport/Default.pm`,
 `src/lib/Azure/SDK/Core/ClientOptions.pm`,
 `src/lib/Azure/SDK/Core/Policy/Retry.pm`,
+`src/lib/Azure/SDK/Core/AuthenticationError.pm`,
 `src/lib/Azure/SDK/Core.pm`,
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/SharedKey.pm`,
 and unit tests under `tests/unit/`.
 
-- [ ] **Fix `StaticToken` plaintext leak**: enforce HTTPS for all non-loopback
+- [x] **Fix `StaticToken` plaintext leak**: enforce HTTPS for all non-loopback
   request URLs in `Azure::SDK::Core::Credential::StaticToken->apply` (matching
   `Credential::Sas` and the Security Baseline).
-- [ ] **Fix `AppConfiguration::Uri` missing scheme validation**: reject
+- [x] **Fix `AppConfiguration::Uri` missing scheme validation**: reject
   non-`http`/`https` schemes and non-loopback `http://` endpoints in
   `Azure::SDK::AppConfiguration::Uri` itself, not only in `ConnectionString`, so
   future `endpoint => ..., credential => ...` construction cannot bypass TLS.
@@ -375,14 +496,18 @@ and unit tests under `tests/unit/`.
 - [ ] **Fix missing Storage `x-ms-date` outside Shared Key**: extract or add a
   per-try Storage UTC date header policy so Blob, Queue, and Table requests set
   a fresh `x-ms-date` on every retry even when Shared Key signing is not active.
-- [ ] **Fix silent `ClientOptions->credential` drop**: fail fast with a clear
-  error when a service client receives a conflicting or unsupported credential
-  via `ClientOptions` instead of silently discarding it.
-- [ ] **Prepare Core error/retry boundaries for Identity**: ensure Identity
-  token acquisition uses its own RFC 6749 error parser and retry policy (never
-  routing raw token-endpoint bodies through `Core::_raise_error`, and respecting
-  that `Policy::Retry` treats `Core::Error` as terminal and does not retry
-  `401`).
+- [ ] **Fix silent `ClientOptions->credential` drop (Gate 2.6)**: strictly
+  reject any non-undef `ClientOptions->credential` in service clients (`Blobs`,
+  `Queues`, `Tables`, `AppConfiguration`) with a clear error, and reject
+  `TokenCredential` on `ClientOptions->credential` (keeping `ClientOptions`
+  credential support strictly for low-level `Azure::SDK::Core` `apply`
+  credentials).
+- [ ] **Prepare Core error/retry boundaries for Identity (Gate 2.7)**: add
+  Core-owned `Azure::SDK::Core::AuthenticationError` (no raw `body` field),
+  update `Core::Policy::Retry` to treat `Core::AuthenticationError` as terminal
+  (preventing 4×/16× double-retry loops), and ensure Identity token acquisition
+  uses its own RFC 6749 error parser and retry policy (never routing raw
+  token-endpoint bodies through `Core::_raise_error`).
 
 Constraints: preserve 100% backward compatibility for existing Shared Key,
 precomputed SAS, and Aspire loopback emulator paths.
@@ -449,15 +574,22 @@ Outcome: one service-neutral identity foundation acquires, protects, caches,
 refreshes, and applies Entra OAuth 2.0 access tokens, including `401` CAE claims
 challenges.
 
-Status: ⛔ Blocked on Steps 2, 3, and 4.
+Status: ⛔ Blocked on Step 4 (Steps 2 and 3 are done).
 
-Affected files and components: new identity package modules (namespace chosen in
-Step 2), `src/lib/Azure/SDK/Core/Policy/BearerToken.pm` (or equivalent),
+Affected files and components: `src/lib/Azure/SDK/Identity/*.pm`,
+`src/lib/Azure/SDK/Core/AuthenticationError.pm`,
+`src/lib/Azure/SDK/Core/AccessToken.pm`,
+`src/lib/Azure/SDK/Core/TokenRequestContext.pm`,
+`src/lib/Azure/SDK/Core/TokenCredential.pm`,
+`src/lib/Azure/SDK/Core/Policy/BearerToken.pm`,
 `src/lib/Azure/SDK/Core/ClientOptions.pm`, and `tests/unit/`.
 
 - [ ] Implement `AccessToken` (`SecretString` token, UTC `expires_on`, optional
-  `refresh_on`), `TokenRequestContext` (`scopes`, `claims`, `tenant_id`), and
-  base `TokenCredential` contract.
+  `refresh_on`, `token_type`), `TokenRequestContext` (`scopes`, `claims`,
+  `tenant_id`), base `TokenCredential` contract, and the Gate 2.7 error
+  hierarchy (standalone `Azure::SDK::Core::AuthenticationError` with no `body`
+  field plus 2-tier public `Azure::SDK::Identity::CredentialUnavailableError`
+  and `Azure::SDK::Identity::AuthenticationFailedError`).
 - [ ] Implement Core `BearerToken` per-try policy:
   - Refuse non-HTTPS remote URLs before calling `get_token` or sending headers;
   - Acquire token for service-owned scopes on every try (relying on credential
@@ -476,11 +608,13 @@ Step 2), `src/lib/Azure/SDK/Core/Policy/BearerToken.pm` (or equivalent),
   - `WorkloadIdentityCredential` (reads projected `AZURE_FEDERATED_TOKEN_FILE`
     fresh on each token acquisition, enforces file-size cap, sends
     `jwt-bearer` client assertion);
-  - `EnvironmentCredential` (selects configured service-principal or workload
-    env vars with deterministic precedence).
-- [ ] Implement `ClientCertificateCredential` only if approved in Step 2, using
-  the chosen crypto backend (`Net::SSLeay` vs `CryptX`+PKCS#12), CSPRNG `jti`,
-  `x5t`/`x5t#S256`, and optional `x5c` (SN+I).
+  - `EnvironmentCredential` (selects configured service-principal env vars;
+    fails fast with a terminal error when `AZURE_CLIENT_CERTIFICATE_PATH` is set
+    noting Perl lacks a stdlib X.509/PKCS#12 API and dependency review is
+    ongoing; leaves `AZURE_FEDERATED_TOKEN_FILE` to
+    `WorkloadIdentityCredential`).
+- [ ] Keep `ClientCertificateCredential` out of v1 (tracked in
+  [Phase 2 / Post-v1 Deferred Work](#phase-2--post-v1-deferred-work), Gate 2.5).
 
 Constraints: tokens, secrets, assertions, and certificate passwords must never
 enter logs, diagnostics, exceptions, or `Data::Dumper` output; treat access
@@ -509,20 +643,21 @@ Outcome: applications can authenticate seamlessly across local development,
 Azure hosts, and federated CI/Kubernetes environments through one deterministic
 credential chain.
 
-Status: ⛔ Blocked on Steps 3 and 6. Detailed chain rules live in
-[`04-default-credential-chain.md`](04-default-credential-chain.md).
+Status: ⛔ Blocked on Step 6 (Step 3 is done). Detailed chain rules live in
+[`04-default-credential-chain.md`](../04-default-credential-chain.md).
 
 Affected files and components: identity hosted/CLI/chain modules,
 `docs/plans/04-default-credential-chain.md`, and `tests/unit/`.
 
-- [ ] Implement `ManagedIdentityCredential` for the Step 3 host subset:
+- [ ] Implement `ManagedIdentityCredential` for the locked Step 3 v1 host
+  subset (deferring Azure Arc, Cloud Shell, and Service Fabric to Phase 2 /
+  post-v1):
   - IMDS with `Metadata: true`, `proxy => undef`, v1 `resource` derivation
-    (rejecting multi-scope calls), and IMDS retry policy (`404`, `410`, `429`,
-    `5xx`);
+    (rejecting multi-scope calls), `client_id` / `object_id` / `msi_res_id`,
+    and IMDS retry policy (`404`, `410`, `429`, `5xx`);
   - App Service / Azure Functions / Container Apps (`IDENTITY_ENDPOINT` +
-    `IDENTITY_HEADER`);
-  - Optional Azure Arc support only with strict token-file directory allowlist
-    and symlink rejection.
+    `IDENTITY_HEADER`, `X-IDENTITY-HEADER`, `api-version=2019-08-01`,
+    `client_id` / `mi_res_id` / `object_id`).
 - [ ] Implement `AzureCliCredential` and `AzureDeveloperCliCredential`:
   - Invoke `az` / `azd` without shell interpolation, with explicit Win32 `.cmd`
     safe-argument handling and bounded wall-clock timeout and output byte caps;
@@ -573,6 +708,10 @@ Affected files and components:
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
 `src/lib/Azure/SDK/AppConfiguration.pm`,
 `src/lib/Azure/SDK/AppConfiguration/Uri.pm`,
+`apphosts/Storage.{Blobs,Queues,Tables}.AppHost/`,
+`apphosts/AppConfiguration.AppHost/`,
+`apphosts/PerlAzureSdk.AppHost.Commands/`,
+`tests/aspire/`,
 POD, runnable examples, `docs/guides/current-auth-options.md`, and
 `docs/plans/delayed-implementation-features.md`.
 
@@ -589,6 +728,11 @@ POD, runnable examples, `docs/guides/current-auth-options.md`, and
   SAS-bearing URL + `TokenCredential`, or `TokenCredential` without `endpoint`.
 - [ ] Preserve `ClientOptions` forwarding without silently dropping credentials
   or duplicating policies.
+- [ ] Wire Entra integration resources and configuration guards into the four
+  service AppHosts and `PerlAzureSdk.AppHost.Commands` (endpoint-only
+  `perlsdklive*` validation, masked Entra inputs with no Shared Key leakage,
+  `CertificateTrustScope.None` in `Target=live`, and `*AppHostConfigurationTests`
+  coverage).
 - [ ] Update POD, runnable examples, `current-auth-options.md`, and the
   back-application matrix in `delayed-implementation-features.md` to recommend
   Entra managed/workload identity for production.
@@ -638,9 +782,12 @@ applicable, and `tests/unit/`.
   `SecretString` or equivalent opaque wrapper.
 - [ ] Cross-check deterministic account/service SAS signatures against
   reference Azure SDK (.NET/Python/JS) test vectors.
-- [ ] After Steps 6 and 8 land, implement Get User Delegation Key and
-  User-Delegation SAS builders for every service confirmed in Step 3 (Blob, and
-  Queue if supported by pinned REST version; explicitly exclude Table Storage).
+- [ ] After Steps 6 and 8 land, implement Get User Delegation Key
+  (`POST /?restype=service&comp=userdelegationkey`) and User-Delegation SAS
+  builders for all three Storage services confirmed in Step 3 on our pinned
+  `2025-11-05` REST version: Blob (`SignedService=b`, `>= 2018-11-09`), Queue
+  (`SignedService=q`, `>= 2025-07-05`), and Table (`SignedService=t`,
+  `>= 2025-07-05`).
 
 Constraints: never accept free-form unvalidated hashes that silently change
 signature meaning across REST versions; validate time windows, protocol, IP, and
@@ -694,6 +841,96 @@ Affected files and components: Aspire live AppHosts and xUnit suites under
 - [ ] Verify disclosure redaction against real Azure error responses and delete
   all disposable Azure resources and local credentials after every campaign.
 
+### Aspire AppHost Entra Implementation Blueprint
+
+Because Aspire Hosting Integrations provide no Microsoft Entra ID emulator,
+AppHosts separate local wire-level mocking (`AzureSdk:Target=emulator`) from
+real Entra and RBAC enforcement (`AzureSdk:Target=live`):
+
+1. **`AzureSdk:Target=emulator` (default `dotnet test` and CI — mocked, $0):**
+   - **Mock Entra / IMDS / CAE stub resource:** Add a lightweight loopback HTTP
+     stub resource (in `PerlAzureSdk.Testing.AppHost` or a dedicated identity
+     AppHost fixture) that simulates `/oauth2/v2.0/token`, IMDS
+     (`/metadata/identity/oauth2/token`), RFC 6749 error envelopes, and
+     `401 WWW-Authenticate: Bearer ... claims="<base64-json>"` CAE step-up
+     challenges. This lets `dotnet test` run real Perl child processes through
+     Aspire environment injection and loopback sockets at $0.
+   - **Service AppHost configuration tests (`*AppHostConfigurationTests`):**
+     Verify in-process that `Target=live` Entra mode validates `perlsdklive*`
+     HTTPS endpoints, masks secret parameters, omits Shared Key/HMAC secrets
+     from Entra child processes, and applies `CertificateTrustScope.None`.
+   - **Emulator limits:** Optional Azurite HTTPS `--oauth basic` checks validate
+     header wiring only (not Entra JWT signatures or Azure RBAC). App
+     Configuration Emulator 1.0.2 performs no auth and does not emit CAE
+     challenges.
+2. **`AzureSdk:Target=live` (opt-in release gate — real Entra + RBAC, no mocking):**
+   - **Auth switch without breaking Shared Key:** Add an auth-mode selector
+     (for example `AzureSdk:Auth=sharedkey|entra`, or separate Entra live
+     parameters/resources) in `PerlAzureSdk.AppHost.Commands` mirroring
+     `StorageLiveTestConfiguration` and `AppConfigurationLiveTestConfiguration`.
+   - **Endpoint-only resource binding:** In Entra mode, validate and inject only
+     the disposable `https://perlsdklive*.{blob,queue,table}.core.windows.net`
+     or `https://perlsdklive*.azconfig.io` endpoint URL. Never inject AccountKey
+     or App Configuration HMAC secrets into Entra consumer children, and test
+     against accounts with Shared Key / local auth disabled
+     (`allowSharedKeyAccess: false`, `disableLocalAuth: true`).
+   - **Credential flows in `Target=live`:**
+     - *CLI (`AzureCliCredential` / `AzureDeveloperCliCredential`):* Pass
+       endpoint + optional `AZURE_TENANT_ID`; no client secret stored.
+     - *Service Principal (`ClientSecretCredential` / `EnvironmentCredential`):*
+       Register masked `ParameterResource` inputs (`AZURE_TENANT_ID`,
+       `AZURE_CLIENT_ID`, secret `AZURE_CLIENT_SECRET`) via dashboard prompt or
+       per-AppHost `dotnet user-secrets`, injected only into Entra test children.
+     - *Federated / Hosted (`WorkloadIdentityCredential` / `ManagedIdentityCredential`):*
+       Run the Perl integration suite from GitHub Actions OIDC ($0) or an
+       ephemeral Azure Container Apps Consumption job ($0 within monthly free
+       grant) against the disposable `perlsdklive*` endpoints with zero stored
+       client secrets.
+   - **TLS trust:** Apply `WithCertificateTrustScope(CertificateTrustScope.None)`
+     to every live Perl consumer so Perl trusts public CAs for both
+     `login.microsoftonline.com` and Azure data-plane endpoints.
+   - **Real vs mocked claims:** `Target=live` validates real Entra tokens,
+     audiences, RBAC `200`/`403` responses, and `401` expiry refresh on Entra ID
+     Free ($0). Live Conditional Access / CAE `claims` step-up requires a paid
+     Entra ID P1 or Workload ID Premium tenant, so CAE challenge parsing and
+     single-retry logic remain gated by offline unit tests and `Target=emulator`
+     loopback mocks unless a P1 test tenant is explicitly provided.
+
+### Expected Cost Estimates And Guardrails
+
+Entra ID and Azure RBAC add **$0** on Entra ID Free (included with every Azure
+subscription: App Registrations, Service Principals, Federated Identity
+Credentials, Managed Identities, `/oauth2/v2.0/token` issuance, Azure RBAC role
+assignments, and `az`/`azd` CLI auth). Only live Conditional Access / CAE
+step-up requires paid licensing (Entra ID P1 ~$6/user/mo or Workload ID Premium
+~$3/identity/mo).
+
+| Component | Recommended test SKU / setup | Ephemeral campaign cost | Idle 24/7 monthly cost | Notes |
+| --- | --- | --- | --- | --- |
+| Microsoft Entra ID + Azure RBAC | Entra ID Free (bundled) | **$0** | **$0** | Covers all Step 6–10 flows except live P1 Conditional Access CAE policies |
+| Storage (Blob + Queue + Table) | 1× Standard GPv2 LRS (`perlsdklive*`) | **<$0.01** | **~$0.01–$0.10/mo** | Disabling Shared Key (`allowSharedKeyAccess: false`) is free |
+| App Configuration | **Free** tier (3 stores/region) | **$0** | **$0** | 1,000 req/day, 10 MB + 10 MB snapshots; supports Entra, RBAC, and `disableLocalAuth` |
+| App Configuration (if Standard) | Standard tier | **~$0.05/hr** | **~$36/mo (~$1.20/day)** | Avoid unless >1,000 req/day, soft-delete, or geo-replication is under test |
+| Federated / Hosted compute | GitHub Actions OIDC or Container Apps Consumption | **$0** | **$0** | Container Apps free grant: 180k vCPU-s, 360k GiB-s, 2M reqs/mo |
+| IMDS live VM (optional) | B1s/B2s Linux VM (only for live `169.254.169.254`) | **~$0.01–$0.04/hr** | **~$8–$30/mo** | Delete immediately after IMDS verification; do not leave running |
+| Future: Key Vault | Standard tier (Entra-only) | **<$0.01** | **<$0.05/mo** | ~$0.03 per 10,000 operations |
+| Future: Cosmos DB NoSQL | Free Tier or Serverless | **$0–<$0.05** | **$0–<$0.10/mo** | Avoid always-on provisioned throughput (~$24+/mo) |
+| Future: Service Bus / Event Hubs | Basic (or ephemeral Standard for topics) | **<$0.05/hr** | **~$10–$22/mo (Standard)** | Create per campaign and delete RG immediately |
+
+**Expected total for current 4 services + Workload ID / Container Apps:** **$0
+to <$1/month**.
+
+**Cost guardrails for Aspire AppHosts:**
+- Do not call Aspire Azure provisioning (`AddAzureAppConfiguration()` without
+  `.RunAsEmulator()`) with default settings during tests; Aspire defaults App
+  Configuration to **Standard** (~$36/mo if forgotten). Keep `Target=live`
+  pointing at manually created Free-tier / LRS `perlsdklive*` resources, or pin
+  SKUs explicitly if Bicep/provisioning is added later.
+- Never wire `AzureSdk:Target=live` into automatic per-commit CI; keep `dotnet
+  test` locked to `Target=emulator`.
+- Set a **$5/month Azure budget alert** on the disposable test subscription and
+  delete the entire `perlsdklive*` resource group after every Step 10 campaign.
+
 Constraints: credentials and tokens must never enter resource names, CLI args,
 logs, TRX files, or checked-in fixtures; every live campaign ends with verified
 teardown.
@@ -719,9 +956,31 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 | CAE `claims` challenge unhandled | Valid enterprise tokens fail with `401 insufficient_claims` | Specify and implement bounded single `WWW-Authenticate` retry in Steps 3 and 6 |
 | Windows `az.cmd` quoting/timeout bugs | Command injection or hung processes in `AzureCliCredential` | Verify Win32 subprocess strategy in Step 3 and test on Windows CI in Step 7 |
 | CPAN namespace collision on `Azure::Identity` | PAUSE indexing failure or broken module ownership if the rejected package split is later revived | Keep v1 under owned `Azure::SDK::Identity`; require a fresh namespace/release decision before any split |
-| `CryptX` XS / PKCS#12 install failures | Breaks CPAN installs on Windows or fails `.pfx` loading | Ship zero-new-XS providers first; evaluate `Net::SSLeay` vs `CryptX`+PKCS#12 in Step 2 |
+| Post-v1 certificate JWT signing XS friction | `Net::SSLeay` (`1.94`/`1.96`) lacks raw message/JWT signing (`EVP_DigestSign*`/`EVP_Sign*`/`RSA_sign`), so `ClientCertificateCredential` will need an extra signing dependency | Defer `ClientCertificateCredential` and its signing backend (`Net::SSLeay` paired with `CryptX` vs `Crypt::OpenSSL::RSA`) to Phase 2; fail fast in `EnvironmentCredential` if `AZURE_CLIENT_CERTIFICATE_PATH` is set in v1 |
 | Forked Perl workers share stale token state | Unexpected token reuse or race after `fork()` | Key/invalidate in-memory cache on `$$` (PID) in Step 6 |
 | Emulator false confidence | Azurite/AppConfig emulators skip Entra signatures and RBAC | Keep emulators as smoke checks only; gate every Entra claim on live Azure in Step 10 |
+| Aspire default Azure provisioning SKU | `AddAzureAppConfiguration()` without `.RunAsEmulator()` defaults to Standard (~$36/mo if left running) | Keep `Target=live` bound to manually created Free-tier / LRS `perlsdklive*` resources (or explicitly pin SKUs) and delete the RG after each campaign |
+| Orphaned live compute or paid tiers | Forgotten IMDS VM (~$8–$30/mo) or Standard Service Bus/Event Hubs burns budget silently | Prefer $0 GitHub Actions OIDC or Container Apps Consumption, configure a $5/mo Azure budget alert, and enforce RG teardown in Step 10 |
+
+## Phase 2 / Post-v1 Deferred Work
+
+- **Gate 2.5 — Certificate crypto backend & `ClientCertificateCredential`**:
+  Deferred out of v1 Entra scope because Gate 2.4 Option A targets the
+  zero-new-XS v1 credential slice. In v1, `EnvironmentCredential` fails fast
+  with `AuthenticationFailedError` when `AZURE_CLIENT_CERTIFICATE_PATH` is set,
+  explicitly noting that Perl lacks a stdlib X.509/PKCS#12 API and review is
+  ongoing for the smallest dependency to add. Verified symbol inspection of
+  already-required `Net::SSLeay` (`1.94` local / `1.96` CPAN) confirms it covers
+  PEM, PKCS#12 (`P_PKCS12_load_file`), `X509_digest` (`x5t#S256`),
+  `PEM_get_string_X509` (`x5c`), and `RAND_bytes`, **but exposes no raw
+  message/JWT signing API** (`EVP_DigestSign*`, `EVP_Sign*`, and `RSA_sign` are
+  absent). When Phase 2 enters scope, pair `Net::SSLeay` with a signing library
+  (leading candidate: `CryptX` for `RS256`/`PS256`/`ES256`, optionally as a
+  `recommends` dependency; alternative: `Crypt::OpenSSL::RSA` for `RS256`-only)
+  and run an OpenSSL 3.x legacy-PFX spike on Windows and Linux.
+- **Additional Managed Identity hosts (Azure Arc, Cloud Shell, Service Fabric)**:
+  Deferred to Phase 2 / post-v1 (v1 ships IMDS plus App Service / Azure
+  Functions / Container Apps per Step 3).
 
 ## Non-Goals And Deferred Work
 
@@ -733,7 +992,6 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 - **Persistent on-disk token caches** (OS keychain / DPAPI / libsecret
   integration) in the initial Entra release.
 - **Shared Key Lite** signing for Azure Storage.
-- **Table Storage user-delegation SAS** (unsupported by Azure Table Storage).
 - **Messaging SAS** for Service Bus and Event Hubs until those clients enter
   scope with an AMQP/HTTP transport decision.
 
@@ -756,6 +1014,10 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-24 09:45:00 -06:00` | Merged verified Step 3 contracts (`✅ Done`), 8 synthetic wire fixtures (`tests/fixtures/identity/*.json`), Aspire Entra AppHost blueprint & cost estimates/guardrails, verified `Net::SSLeay` symbol inspection finding (`EVP_DigestSign*`/`RSA_sign` absent; Phase 2 pairs `Net::SSLeay` with `CryptX` or `Crypt::OpenSSL::RSA`), Blob/Queue/Table User-Delegation SAS eligibility on `2025-11-05`, and Step 4 items 1–2 (`StaticToken` HTTPS + `AppConfiguration::Uri` scheme/TLS fixes + unit tests, `🟡 In progress` 2/6) from Copilot App worktree while retaining THIS branch's locked Gate 2.7 Option A (standalone `Core::AuthenticationError` with no `body` field + 2-tier public exceptions + Step 4 `Retry.pm` terminal guard). |
+| `2026-12-24 09:25:00 -06:00` | Completed Step 2 (`✅ Done`): locked Gates 2.4, 2.6, and 2.7 on Option A (zero-new-XS v1 slice with `EnvironmentCredential` fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`, strict `ClientOptions->credential` rejection on service clients, and Core-owned `AuthenticationError` base + 2-tier public `CredentialUnavailableError`/`AuthenticationFailedError` + internal pipeline retry + terminal `Core::Policy::Retry` guard); Gate 2.5 remains deferred to `Phase 2 / Post-v1 Deferred Work`. Updated Step 4 prerequisites and synced plans 03 and 04. |
+| `2026-12-24 09:16:00 -06:00` | Recorded draft Option A selections for Gates 2.4 and 2.6; added `EnvironmentCredential` fail-fast rule for `AZURE_CLIENT_CERTIFICATE_PATH` (noting lack of Perl stdlib X.509/PKCS#12 and ongoing smallest-dependency review); moved Gate 2.5 (`ClientCertificateCredential` crypto backend) to `Phase 2 / Post-v1 Deferred Work`; remade Gate 2.7 card around Core/Identity error hierarchy, structural `body` redaction, all 6 official SDK comparisons, and `Core::Policy::Retry` double-retry guard. |
+| `2026-12-23 09:55:48 -06:00` | Moved `auth-roadmap.md` into `docs/plans/auth-roadmap/`, updated cross-document links, and linked interactive HTML (`auth-roadmap.html`) and workspace Copilot Extension (`perl-azure-sdk-auth-roadmap`) visual roadmap/decision canvases. |
 | `2026-12-13 00:16:45 -06:00` | Paused Step 2 after Gates 2.1-2.3; removed the legacy 8-step roadmap and promoted this document to the canonical `auth-roadmap.md`; aligned related plans and examples with the selected `Azure::SDK::Identity` namespace. Provider-slice and remaining contract decisions stay open for the next session. |
 | `2026-12-13 00:08:27 -06:00` | Locked Gate 2.3: one per-credential normalized in-memory cache, `refresh_on` or 5-minute expiry skew, no stale-token fallback, `$$` PID invalidation, no implicit persistence, and stable `get_token` boundary for later cache layers. |
 | `2026-12-12 23:28:34 -06:00` | Locked Gate 2.2: Core-owned `get_token($context)` and `AccessToken`; token secrets stay in `SecretString`, time uses UTC epoch, and `token_type` is represented while the v1 Bearer policy accepts only `Bearer`. |

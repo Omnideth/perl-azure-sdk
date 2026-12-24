@@ -126,7 +126,7 @@ release or an implied promise to implement every service below.
 | Cosmos DB for NoSQL | Confirm demand and budget for a new protocol, partitioning model, and test surface |
 | Service Bus | Choose a maintained Perl AMQP 1.0 transport before committing to a client |
 
-Validation: consult the [authentication plan](auth-roadmap.md),
+Validation: consult the [authentication plan](auth-roadmap/auth-roadmap.md),
 [interoperability register](interoperability-roadmap.md), and
 [detailed implementation roadmap](implementation-roadmap.md). Any new client
 needs focused offline tests, an Aspire-managed integration path when an emulator
