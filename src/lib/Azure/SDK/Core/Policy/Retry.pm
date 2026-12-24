@@ -31,7 +31,9 @@ class Azure::SDK::Core::Policy::Retry :isa(Azure::SDK::Core::Policy) {
 
             if ($error) {
                 die $error
-                    if blessed($error) && $error->isa('Azure::SDK::Core::Error');
+                    if blessed($error)
+                    && ( $error->isa('Azure::SDK::Core::Error')
+                        || $error->isa('Azure::SDK::Core::AuthenticationError') );
 
                 # The transport raised an exception (a connection/network error
                 # thrown instead of returned as a status). Treat it as transient:

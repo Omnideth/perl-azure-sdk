@@ -667,11 +667,11 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
   <section class="status-strip" aria-label="Current progress and focus">
     <div class="card focus-banner">
       <div class="focus-banner-head">
-        <h2><span class="pulse-dot" aria-hidden="true"></span> You Are Here: Step 4 — Core Prerequisites (2/6 Done)</h2>
-        <span class="badge done">✅ Steps 1–3 Complete (Step 2 Locked · Step 3 Verified + 8 Fixtures)</span>
+        <h2><span class="pulse-dot" aria-hidden="true"></span> Next Up: Step 6 — Core Bearer Policy &amp; Token Credential Foundation</h2>
+        <span class="badge done">✅ Steps 1–4 Complete (Step 4 Verified: 28 Files, 248 Unit Tests)</span>
       </div>
       <div style="font-size: 0.85rem; color: var(--text-muted);">
-        Active Step 4 items remaining: <strong>Transport::Default</strong> redirect/no-proxy, <strong>Storage x-ms-date</strong>, <strong>ClientOptions</strong> strict guard, &amp; <strong>Core::AuthenticationError + Retry.pm</strong> terminal guard. Parallel tracks: <strong>Step 5</strong> &amp; <strong>Step 10</strong>.
+        Step 6 is now unblocked: Core token contracts, <code>BearerToken</code> policy with CAE <code>401</code> single-retry, Entra v2 OAuth client, fork-safe cache, and zero-new-XS providers. Parallel tracks: <strong>Step 5</strong> &amp; <strong>Step 10</strong>.
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
         <button type="button" class="btn chosen-btn" id="btn-jump-locked">✅ Review Locked Decisions (Steps 1–3)</button>
@@ -1052,7 +1052,7 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
     for (const step of state.roadmap.steps) {
       const { x, y } = step.layout;
       const isSelected = step.id === state.selectedStep;
-      const isHere = step.id === 4;
+      const isHere = step.id === 6;
       const matches = stepMatchesFilter(step);
       const dimmed = !matches;
       const decs = state.decisions.filter((d) => d.step === step.id);
@@ -1346,9 +1346,9 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
     } else {
       container.innerHTML = \`
         <div class="card" style="border-color: var(--done-border); background: var(--done-bg);">
-          <strong style="font-size:0.95rem; color: var(--done);">✅ All v1 Architecture Gates Locked (Steps 1–3 Complete)</strong>
+          <strong style="font-size:0.95rem; color: var(--done);">✅ All v1 Architecture Gates Locked (Steps 1–4 Complete)</strong>
           <p style="margin:6px 0 0; font-size:0.85rem; color:var(--text-muted);">
-            No open v1 architecture blockers remain. Active critical-path step is <strong>Step 4</strong> (Core transport, TLS, header, and error prerequisites — 2/6 complete).
+            No open v1 architecture blockers remain. Next critical-path step is <strong>Step 6</strong> (Core Bearer policy and TokenCredential foundation).
           </p>
         </div>
       \`;

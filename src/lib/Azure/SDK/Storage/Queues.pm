@@ -7,6 +7,7 @@ use Azure::SDK::Core::ClientOptions;
 use Azure::SDK::Core::Pager;
 use Azure::SDK::Core::Request;
 use Azure::SDK::Core::Credential::Sas;
+use Azure::SDK::Storage::DateHeader;
 use Azure::SDK::Storage::Queues::ConnectionString;
 use Azure::SDK::Storage::Queues::Message;
 use Azure::SDK::Storage::Queues::QueueProperties;
@@ -76,6 +77,11 @@ class Azure::SDK::Storage::Queues {
         my $base = $options // Azure::SDK::Core::ClientOptions->new;
         croak 'Azure::SDK::Storage::Queues options must be ClientOptions'
             unless blessed($base) && $base->isa('Azure::SDK::Core::ClientOptions');
+        croak 'Azure::SDK::Storage::Queues does not accept credential via ClientOptions; pass credential to the client constructor'
+            if defined $base->credential;
+
+        my @per_try = $base->per_try_policies->@*;
+        push @per_try, @signers ? @signers : Azure::SDK::Storage::DateHeader->new;
 
         my $client_options = Azure::SDK::Core::ClientOptions->new(
             api_version         => API_VERSION,
@@ -92,7 +98,7 @@ class Azure::SDK::Storage::Queues {
             logger              => $base->logger,
             max_response_bytes  => $base->max_response_bytes,
             per_call_policies   => $base->per_call_policies,
-            per_try_policies    => [ $base->per_try_policies->@*, @signers ],
+            per_try_policies    => \@per_try,
         );
 
         $core = Azure::SDK::Core->new(

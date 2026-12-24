@@ -11,6 +11,7 @@ use Azure::SDK::Storage::Blobs::ConnectionString;
 use Azure::SDK::Storage::Blobs::Serializer;
 use Azure::SDK::Storage::Blobs::SharedKey;
 use Azure::SDK::Storage::Blobs::Uri;
+use Azure::SDK::Storage::DateHeader;
 
 class Azure::SDK::Storage::Blobs {
     use Carp qw(croak);
@@ -74,6 +75,11 @@ class Azure::SDK::Storage::Blobs {
         my $base = $options // Azure::SDK::Core::ClientOptions->new;
         croak 'Azure::SDK::Storage::Blobs options must be ClientOptions'
             unless blessed($base) && $base->isa('Azure::SDK::Core::ClientOptions');
+        croak 'Azure::SDK::Storage::Blobs does not accept credential via ClientOptions; pass credential to the client constructor'
+            if defined $base->credential;
+
+        my @per_try = $base->per_try_policies->@*;
+        push @per_try, @signers ? @signers : Azure::SDK::Storage::DateHeader->new;
 
         my $client_options = Azure::SDK::Core::ClientOptions->new(
             api_version         => API_VERSION,
@@ -90,7 +96,7 @@ class Azure::SDK::Storage::Blobs {
             logger              => $base->logger,
             max_response_bytes  => $base->max_response_bytes,
             per_call_policies   => $base->per_call_policies,
-            per_try_policies    => [ $base->per_try_policies->@*, @signers ],
+            per_try_policies    => \@per_try,
         );
 
         $core = Azure::SDK::Core->new(

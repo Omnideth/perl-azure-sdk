@@ -15,16 +15,26 @@ class Azure::SDK::Core::Transport::Default
     field $agent              :param :reader = undef;
     field $timeout            :param = 60;
     field $max_response_bytes :param :reader = 64 * 1024 * 1024;
+    field $no_proxy           :param :reader = 0;
 
     ADJUST {
         croak 'max_response_bytes must be a non-negative integer'
             unless defined $max_response_bytes && $max_response_bytes =~ /\A\d+\z/;
 
-        $agent //= HTTP::Tiny->new(
-            timeout    => $timeout,
-            max_size   => $max_response_bytes || undef,
-            verify_SSL => 1,
+        my %agent_args = (
+            timeout      => $timeout,
+            max_size     => $max_response_bytes || undef,
+            max_redirect => 0,
+            verify_SSL   => 1,
         );
+        if ($no_proxy) {
+            $agent_args{proxy}       = undef;
+            $agent_args{http_proxy}  = undef;
+            $agent_args{https_proxy} = undef;
+            $agent_args{all_proxy}   = undef;
+        }
+
+        $agent //= HTTP::Tiny->new(%agent_args);
 
         $agent->max_size($max_response_bytes || undef)
             if $agent->can('max_size');
@@ -207,7 +217,8 @@ the result in an L<Azure::SDK::Core::Response>.
 The current backend is C<HTTP::Tiny>. For real Azure endpoints, install
 C<IO::Socket::SSL> so HTTPS connections are dependable. The default backend
 agent is created with C<verify_SSL =E<gt> 1> so TLS certificates are always
-validated, independent of the bundled C<HTTP::Tiny> default.
+validated, and C<max_redirect =E<gt> 0> so automatic redirects cannot leak
+C<Authorization> headers across origins or scheme downgrades.
 
 An explicit C<Host> header must match L</wire_host> for the request URL:
 lowercase host, userinfo removed, a port numerically equal to the scheme default
@@ -251,6 +262,13 @@ Optional request timeout in seconds. Defaults to 60.
 
 Optional maximum response body bytes to buffer. Defaults to 64 MiB. A value of
 C<0> disables the cap.
+
+=item C<no_proxy>
+
+Optional boolean. When true, disables all HTTP(S) proxy settings on the default
+C<HTTP::Tiny> agent (including C<http_proxy>, C<https_proxy>, and C<all_proxy>
+environment variables), as required for link-local IMDS requests. Defaults to
+false.
 
 =back
 

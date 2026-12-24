@@ -56,6 +56,28 @@ class RecordingHandle {
     method close () { }
 }
 
+class RedirectHandle {
+    field $count_ref :param;
+
+    method write_request ($request) { $$count_ref++; }
+
+    method read_response_header () {
+        return {
+            status   => 302,
+            reason   => 'Found',
+            protocol => 'HTTP/1.1',
+            headers  => {
+                location         => 'http://evil.test/steal',
+                'content-length' => 0,
+            },
+        };
+    }
+
+    method read_body ($callback, $response) { return 0; }
+    method connected () { return 0; }
+    method close () { }
+}
+
 subtest 'default transport maps request fields onto the agent call' => sub {
     my $agent = FakeAgent->new(
         reply => { status => 201, headers => { 'x-ms-request-id' => 'abc' }, content => 'hi' },
@@ -255,6 +277,43 @@ subtest 'default transport returns a body exactly at the cap' => sub {
     my $transport = Azure::SDK::Core::Transport::Default->new;
     my $verify = eval { $transport->agent->verify_SSL };
     ok($verify, 'default transport agent verifies TLS certificates');
+    is($transport->agent->max_redirect, 0, 'default transport disables automatic redirects');
 }
+
+subtest 'default transport returns 302 without following redirects or leaking Authorization' => sub {
+    my $requests_sent = 0;
+
+    my $transport = Azure::SDK::Core::Transport::Default->new;
+    my $request = Azure::SDK::Core::Request->new(
+        method  => 'GET',
+        url     => 'https://example.test/protected',
+        headers => { Authorization => 'Bearer secret-token' },
+    );
+
+    no warnings 'redefine';
+    local *HTTP::Tiny::_open_handle = sub {
+        return RedirectHandle->new(count_ref => \$requests_sent);
+    };
+
+    my $response = $transport->send($request);
+    is($response->status, 302, '302 returned directly instead of following redirect');
+    is($requests_sent, 1, 'redirect target was never contacted');
+};
+
+subtest 'default transport supports explicit no_proxy mode' => sub {
+    local $ENV{http_proxy}  = 'http://corp-proxy.test:8080';
+    local $ENV{https_proxy} = 'http://corp-proxy.test:8080';
+    local $ENV{all_proxy}   = 'http://corp-proxy.test:8080';
+
+    my $proxied = Azure::SDK::Core::Transport::Default->new;
+    is($proxied->no_proxy, 0, 'no_proxy defaults to false');
+    is($proxied->agent->http_proxy, 'http://corp-proxy.test:8080', 'default transport honors http_proxy');
+
+    my $direct = Azure::SDK::Core::Transport::Default->new(no_proxy => 1);
+    ok($direct->no_proxy, 'no_proxy reader reflects opt-in');
+    is($direct->agent->proxy,       undef, 'no_proxy clears proxy');
+    is($direct->agent->http_proxy,  undef, 'no_proxy clears http_proxy');
+    is($direct->agent->https_proxy, undef, 'no_proxy clears https_proxy');
+};
 
 done_testing();

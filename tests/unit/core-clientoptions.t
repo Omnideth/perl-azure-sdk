@@ -31,6 +31,10 @@ class RecordingTransport {
     }
 }
 
+class FakeTokenCredential {
+    method get_token ($ctx) { return undef; }
+}
+
 subtest 'build_pipeline applies telemetry and auto-applies a token credential' => sub {
     my $transport = RecordingTransport->new;
     my $options = Azure::SDK::Core::ClientOptions->new(
@@ -95,6 +99,68 @@ subtest 'default transport receives the configured response byte cap' => sub {
     isa_ok($options->transport, 'Azure::SDK::Core::Transport::Default');
     is($options->max_response_bytes, 123, 'client option exposes the configured cap');
     is($options->transport->max_response_bytes, 123, 'default transport is created with the cap');
+};
+
+subtest 'ClientOptions rejects TokenCredential and non-Credential objects' => sub {
+    eval {
+        Azure::SDK::Core::ClientOptions->new(
+            credential => FakeTokenCredential->new,
+        );
+    };
+    like($@, qr/does not accept TokenCredential/, 'TokenCredential rejected in ClientOptions');
+
+    eval {
+        Azure::SDK::Core::ClientOptions->new(
+            credential => 'not-a-credential',
+        );
+    };
+    like($@, qr/must be an Azure::SDK::Core::Credential/, 'non-Credential rejected in ClientOptions');
+};
+
+subtest 'service clients strictly reject ClientOptions->credential' => sub {
+    require Azure::SDK::AppConfiguration;
+    require Azure::SDK::Storage::Blobs;
+    require Azure::SDK::Storage::Queues;
+    require Azure::SDK::Storage::Tables;
+
+    my $bad_options = Azure::SDK::Core::ClientOptions->new(
+        credential => Azure::SDK::Core::Credential::StaticToken->new(token => 'tok'),
+    );
+    my $key = encode_base64('unit-test-secret-key', '');
+    my $storage_cs = "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=$key;EndpointSuffix=core.windows.net";
+    my $appcfg_cs  = "Endpoint=https://sample.azconfig.io;Id=id;Secret=$key";
+
+    eval {
+        Azure::SDK::Storage::Blobs->new(
+            connection_string => $storage_cs,
+            options           => $bad_options,
+        );
+    };
+    like($@, qr/Azure::SDK::Storage::Blobs does not accept credential via ClientOptions/, 'Blobs rejects ClientOptions->credential');
+
+    eval {
+        Azure::SDK::Storage::Queues->new(
+            connection_string => $storage_cs,
+            options           => $bad_options,
+        );
+    };
+    like($@, qr/Azure::SDK::Storage::Queues does not accept credential via ClientOptions/, 'Queues rejects ClientOptions->credential');
+
+    eval {
+        Azure::SDK::Storage::Tables->new(
+            connection_string => $storage_cs,
+            options           => $bad_options,
+        );
+    };
+    like($@, qr/Azure::SDK::Storage::Tables does not accept credential via ClientOptions/, 'Tables rejects ClientOptions->credential');
+
+    eval {
+        Azure::SDK::AppConfiguration->new(
+            connection_string => $appcfg_cs,
+            options           => $bad_options,
+        );
+    };
+    like($@, qr/Azure::SDK::AppConfiguration does not accept credential via ClientOptions/, 'AppConfiguration rejects ClientOptions->credential');
 };
 
 done_testing();

@@ -12,6 +12,7 @@ use Azure::SDK::Core::Request;
 use Azure::SDK::Core::Response;
 use Azure::SDK::Core::Context;
 use Azure::SDK::Core::Error;
+use Azure::SDK::Core::AuthenticationError;
 use Azure::SDK::Core::Pipeline;
 use Azure::SDK::Core::Policy;
 use Azure::SDK::Core::Policy::Telemetry;
@@ -202,6 +203,37 @@ subtest 'retry does not retry SDK-defined terminal errors' => sub {
     isa_ok($error, 'Azure::SDK::Core::Error');
     is($error->code, 'ResponseTooLarge', 'terminal SDK error is rethrown');
     is($calls, 1, 'terminal SDK error is not retried');
+};
+
+subtest 'retry does not retry Core::AuthenticationError' => sub {
+    my $calls = 0;
+
+    my $failing_auth_policy = TestPolicy->new(hook => sub {
+        $calls++;
+        Azure::SDK::Core::AuthenticationError->new(
+            message => 'invalid client credentials',
+            status  => 401,
+            code    => 'invalid_client',
+        )->throw;
+    });
+
+    my $pipeline = Azure::SDK::Core::Pipeline->new(
+        policies => [
+            Azure::SDK::Core::Policy::Retry->new(
+                max_retries => 3,
+                sleeper     => sub ($s) { },
+            ),
+            $failing_auth_policy,
+        ],
+        transport => MockTransport->new,
+    );
+
+    eval { $pipeline->send(Azure::SDK::Core::Context->new, make_request()); };
+    my $error = $@;
+
+    isa_ok($error, 'Azure::SDK::Core::AuthenticationError');
+    is($error->code, 'invalid_client', 'AuthenticationError is rethrown');
+    is($calls, 1, 'AuthenticationError is treated as terminal and not retried');
 };
 
 subtest 'retry honors Retry-After-Ms header from server' => sub {

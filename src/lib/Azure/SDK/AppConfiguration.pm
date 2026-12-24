@@ -49,6 +49,8 @@ class Azure::SDK::AppConfiguration {
         my $base = $options // Azure::SDK::Core::ClientOptions->new;
         croak 'Azure::SDK::AppConfiguration options must be ClientOptions'
             unless blessed($base) && $base->isa('Azure::SDK::Core::ClientOptions');
+        croak 'Azure::SDK::AppConfiguration does not accept credential via ClientOptions; pass credential to the client constructor'
+            if defined $base->credential;
 
         $sync_token = Azure::SDK::AppConfiguration::SyncToken->new;
         my @per_call = $base->per_call_policies->@*;

@@ -28,9 +28,9 @@ Visual roadmap and decision canvases:
 | 1 | [Lock authentication model and completed baseline](#1-lock-authentication-model-and-completed-baseline) | - | ✅ Done |
 | 2 | [Resolve Entra architecture and packaging decisions](#2-resolve-entra-architecture-and-packaging-decisions) | 1 | ✅ Done |
 | 3 | [Verify Azure protocol, claims, and host-environment contracts](#3-verify-azure-protocol-claims-and-host-environment-contracts) | 1 | ✅ Done |
-| 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | 🟡 In progress |
+| 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ✅ Done |
 | 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | 🟡 In progress |
-| 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ⛔ Blocked |
+| 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ⬜ Planned |
 | 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⛔ Blocked |
 | 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⛔ Blocked |
 | 9 | [Build Storage SAS issuance and user-delegation SAS](#9-build-storage-sas-issuance-and-user-delegation-sas) | 1 for account/service SAS; 6 and 8 for user-delegation SAS | ⬜ Planned |
@@ -466,7 +466,8 @@ Outcome: existing Core and service-client defects that would cause insecure or
 broken Entra authentication are fixed and regression-tested before any identity
 provider is built.
 
-Status: 🟡 In progress (2/6 complete; Steps 2 and 3 are done).
+Status: ✅ Done. All six prerequisite fixes are implemented and verified by the
+offline unit suite (`prove -Isrc/lib tests/unit/*.t`: 28 files, 248 tests, PASS).
 
 Affected files and components:
 `src/lib/Azure/SDK/Core/Credential/StaticToken.pm`,
@@ -475,9 +476,10 @@ Affected files and components:
 `src/lib/Azure/SDK/Core/ClientOptions.pm`,
 `src/lib/Azure/SDK/Core/Policy/Retry.pm`,
 `src/lib/Azure/SDK/Core/AuthenticationError.pm`,
-`src/lib/Azure/SDK/Core.pm`,
+`src/lib/Azure/SDK/Storage/DateHeader.pm`,
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
-`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/SharedKey.pm`,
+`src/lib/Azure/SDK/AppConfiguration.pm`,
+`MANIFEST`,
 and unit tests under `tests/unit/`.
 
 - [x] **Fix `StaticToken` plaintext leak**: enforce HTTPS for all non-loopback
@@ -487,27 +489,26 @@ and unit tests under `tests/unit/`.
   non-`http`/`https` schemes and non-loopback `http://` endpoints in
   `Azure::SDK::AppConfiguration::Uri` itself, not only in `ConnectionString`, so
   future `endpoint => ..., credential => ...` construction cannot bypass TLS.
-- [ ] **Fix `Transport::Default` redirect and proxy hazards**:
-  - Set `max_redirect => 0` (or explicitly strip `Authorization` on cross-origin
-    or HTTPS→HTTP redirects) in `HTTP::Tiny` so bearer tokens cannot leak via
-    automatic redirects;
-  - Support an explicit no-proxy transport option (`proxy => undef`) required
-    for link-local IMDS requests (`169.254.169.254`).
-- [ ] **Fix missing Storage `x-ms-date` outside Shared Key**: extract or add a
-  per-try Storage UTC date header policy so Blob, Queue, and Table requests set
-  a fresh `x-ms-date` on every retry even when Shared Key signing is not active.
-- [ ] **Fix silent `ClientOptions->credential` drop (Gate 2.6)**: strictly
+- [x] **Fix `Transport::Default` redirect and proxy hazards**:
+  - Set `max_redirect => 0` in default `HTTP::Tiny` so automatic redirects
+    cannot leak `Authorization` headers across origins or HTTPS→HTTP downgrades;
+  - Support explicit `no_proxy => 1` option (clearing `proxy`, `http_proxy`,
+    `https_proxy`, and `all_proxy`) required for link-local IMDS requests
+    (`169.254.169.254`).
+- [x] **Fix missing Storage `x-ms-date` outside Shared Key**: added per-try
+  `Azure::SDK::Storage::DateHeader` policy wired into Blob, Queue, and Table
+  whenever Shared Key signing is not active so SAS and future Entra Bearer
+  requests always send a fresh RFC 1123 UTC `x-ms-date` on every retry.
+- [x] **Fix silent `ClientOptions->credential` drop (Gate 2.6)**: strictly
   reject any non-undef `ClientOptions->credential` in service clients (`Blobs`,
   `Queues`, `Tables`, `AppConfiguration`) with a clear error, and reject
-  `TokenCredential` on `ClientOptions->credential` (keeping `ClientOptions`
-  credential support strictly for low-level `Azure::SDK::Core` `apply`
-  credentials).
-- [ ] **Prepare Core error/retry boundaries for Identity (Gate 2.7)**: add
-  Core-owned `Azure::SDK::Core::AuthenticationError` (no raw `body` field),
-  update `Core::Policy::Retry` to treat `Core::AuthenticationError` as terminal
-  (preventing 4×/16× double-retry loops), and ensure Identity token acquisition
-  uses its own RFC 6749 error parser and retry policy (never routing raw
-  token-endpoint bodies through `Core::_raise_error`).
+  `TokenCredential` (and non-`Core::Credential` values) in
+  `ClientOptions->new`.
+- [x] **Prepare Core error/retry boundaries for Identity (Gate 2.7)**: added
+  standalone Core-owned `Azure::SDK::Core::AuthenticationError` (no raw `body`
+  field; sanitized `to_string` and `log_safe`) and updated
+  `Core::Policy::Retry` to treat `Core::AuthenticationError` as terminal
+  alongside `Core::Error` so service retries never re-retry auth failures.
 
 Constraints: preserve 100% backward compatibility for existing Shared Key,
 precomputed SAS, and Aspire loopback emulator paths.
@@ -518,12 +519,15 @@ isolated regression coverage.
 
 Focused validation: unit tests proving `StaticToken` rejects remote `http://`,
 `AppConfiguration::Uri` rejects remote `http://` and non-HTTP schemes,
-`Transport::Default` never leaks `Authorization` across redirects and honors
-no-proxy mode, Storage requests refresh `x-ms-date` per try without Shared Key,
-and conflicting `ClientOptions` credentials throw instead of being ignored.
+`Transport::Default` disables automatic redirects (`max_redirect => 0`) and
+honors `no_proxy => 1`, `Storage::DateHeader` refreshes `x-ms-date` per try
+without Shared Key across Blob/Queue/Table, `ClientOptions` rejects
+`TokenCredential` and service clients strictly reject `ClientOptions->credential`,
+and `Core::AuthenticationError` omits `body` and is treated as terminal by
+`Core::Policy::Retry`.
 
-Gate: all prerequisite bug-fix unit tests and existing offline/emulator suites
-pass with zero regressions.
+Gate: met. All prerequisite bug-fix unit tests and existing offline unit suites
+pass (`28 files, 248 tests`); Step 6 is now unblocked.
 
 [Back to roadmap overview](#roadmap-overview)
 
@@ -574,7 +578,7 @@ Outcome: one service-neutral identity foundation acquires, protects, caches,
 refreshes, and applies Entra OAuth 2.0 access tokens, including `401` CAE claims
 challenges.
 
-Status: ⛔ Blocked on Step 4 (Steps 2 and 3 are done).
+Status: ⬜ Planned (Steps 2, 3, and 4 are complete; ready to begin).
 
 Affected files and components: `src/lib/Azure/SDK/Identity/*.pm`,
 `src/lib/Azure/SDK/Core/AuthenticationError.pm`,
@@ -1014,6 +1018,7 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-24 10:42:00 -06:00` | Completed Step 4 (`✅ Done`, 6/6) and unblocked Step 6: set `max_redirect => 0` and added `no_proxy => 1` in `Core::Transport::Default`; added per-try `Storage::DateHeader` wired into Blob, Queue, and Table for non-SharedKey requests; enforced Gate 2.6 strict `ClientOptions->credential` rejection across all 4 service clients and `TokenCredential` rejection in `ClientOptions`; added standalone `Core::AuthenticationError` (no raw `body` field) and terminal check in `Core::Policy::Retry`; updated `MANIFEST`; verified full unit suite (`28 files, 248 tests, PASS`). |
 | `2026-12-24 09:45:00 -06:00` | Merged verified Step 3 contracts (`✅ Done`), 8 synthetic wire fixtures (`tests/fixtures/identity/*.json`), Aspire Entra AppHost blueprint & cost estimates/guardrails, verified `Net::SSLeay` symbol inspection finding (`EVP_DigestSign*`/`RSA_sign` absent; Phase 2 pairs `Net::SSLeay` with `CryptX` or `Crypt::OpenSSL::RSA`), Blob/Queue/Table User-Delegation SAS eligibility on `2025-11-05`, and Step 4 items 1–2 (`StaticToken` HTTPS + `AppConfiguration::Uri` scheme/TLS fixes + unit tests, `🟡 In progress` 2/6) from Copilot App worktree while retaining THIS branch's locked Gate 2.7 Option A (standalone `Core::AuthenticationError` with no `body` field + 2-tier public exceptions + Step 4 `Retry.pm` terminal guard). |
 | `2026-12-24 09:25:00 -06:00` | Completed Step 2 (`✅ Done`): locked Gates 2.4, 2.6, and 2.7 on Option A (zero-new-XS v1 slice with `EnvironmentCredential` fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`, strict `ClientOptions->credential` rejection on service clients, and Core-owned `AuthenticationError` base + 2-tier public `CredentialUnavailableError`/`AuthenticationFailedError` + internal pipeline retry + terminal `Core::Policy::Retry` guard); Gate 2.5 remains deferred to `Phase 2 / Post-v1 Deferred Work`. Updated Step 4 prerequisites and synced plans 03 and 04. |
 | `2026-12-24 09:16:00 -06:00` | Recorded draft Option A selections for Gates 2.4 and 2.6; added `EnvironmentCredential` fail-fast rule for `AZURE_CLIENT_CERTIFICATE_PATH` (noting lack of Perl stdlib X.509/PKCS#12 and ongoing smallest-dependency review); moved Gate 2.5 (`ClientCertificateCredential` crypto backend) to `Phase 2 / Post-v1 Deferred Work`; remade Gate 2.7 card around Core/Identity error hierarchy, structural `body` redaction, all 6 official SDK comparisons, and `Core::Policy::Retry` double-retry guard. |

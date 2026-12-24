@@ -12,6 +12,9 @@ use Azure::SDK::Core::Policy::Retry;
 use Azure::SDK::Core::Policy::Credential;
 
 class Azure::SDK::Core::ClientOptions {
+    use Carp qw(croak);
+    use Scalar::Util qw(blessed);
+
     field $api_version         :param :reader = '2026-05-08-preview';
     field $diagnostics_enabled :param :reader = 1;
     field $user_agent          :param :reader = undef;
@@ -26,6 +29,16 @@ class Azure::SDK::Core::ClientOptions {
     field $per_try_policies    :param :reader = [];
 
     ADJUST {
+        if (defined $credential) {
+            croak 'Azure::SDK::Core::ClientOptions does not accept TokenCredential; pass TokenCredential to the service client constructor'
+                if blessed($credential)
+                && ( $credential->isa('Azure::SDK::Core::TokenCredential')
+                    || $credential->can('get_token') );
+            croak 'Azure::SDK::Core::ClientOptions credential must be an Azure::SDK::Core::Credential'
+                unless blessed($credential)
+                && $credential->isa('Azure::SDK::Core::Credential');
+        }
+
         $user_agent //= 'azure-sdk-perl/' . ( $Azure::SDK::VERSION // '0.001' );
         $transport  //= Azure::SDK::Core::Transport::Default->new(
             max_response_bytes => $max_response_bytes,
@@ -171,8 +184,12 @@ own response-size behavior.
 
 =item C<credential>
 
-Optional L<Azure::SDK::Core::Credential>. When set, a credential policy is added
-to the per-try stage.
+Optional L<Azure::SDK::Core::Credential> for low-level L<Azure::SDK::Core>
+callers. When set, a credential policy is added to the per-try stage.
+C<TokenCredential> implementations are rejected here because Core has no service
+scopes, and service clients (Storage and App Configuration) reject any
+C<ClientOptions> credential so callers must pass credentials to the service
+client constructor.
 
 =item C<logger>
 

@@ -677,8 +677,8 @@ export const DECISIONS = [
     step: 4,
     gateCode: 'Step 4',
     title: 'Isolate Core Prerequisite Security & Header Fixes',
-    state: 'in-progress',
-    summary: 'IN PROGRESS (2/6 Done): StaticToken HTTPS & AppConfiguration::Uri scheme/TLS fixes landed and tested; remaining 4 fixes cover Transport::Default redirect/no-proxy, Storage x-ms-date, ClientOptions strict guard, and Core::AuthenticationError + Retry.pm terminal guard.',
+    state: 'locked',
+    summary: 'DONE (6/6 Complete): All 6 Core/client prerequisite fixes landed and verified (StaticToken TLS, AppConfig::Uri scheme/TLS, Transport max_redirect=0 + no_proxy, Storage::DateHeader x-ms-date, strict ClientOptions->credential rejection, standalone Core::AuthenticationError + Retry.pm terminal guard). Step 6 is now unblocked.',
     sdkComparison: [
       { sdk: '.NET / Python / Go / Rust', note: 'Disable auth-forwarding on redirects, bypass proxy for IMDS, and send x-ms-date on every Storage Bearer request' },
     ],

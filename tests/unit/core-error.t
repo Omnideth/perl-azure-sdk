@@ -6,6 +6,7 @@ use lib "$Bin/../../src/lib";
 use Test::More;
 
 use_ok('Azure::SDK::Core::Error');
+use_ok('Azure::SDK::Core::AuthenticationError');
 
 subtest 'error preserves fields' => sub {
     my $error = Azure::SDK::Core::Error->new(
@@ -103,6 +104,32 @@ subtest 'throw raises the object' => sub {
     ok(ref $caught, 'caught an object');
     isa_ok($caught, 'Azure::SDK::Core::Error');
     is($caught->status, 500, 'thrown object keeps status');
+};
+
+subtest 'AuthenticationError is standalone, omits body, and sanitizes log output' => sub {
+    my $err = Azure::SDK::Core::AuthenticationError->new(
+        message => "token failed\r\nforged line",
+        status  => 401,
+        code    => "invalid_client\n",
+    );
+
+    isa_ok($err, 'Azure::SDK::Core::AuthenticationError');
+    ok(!$err->isa('Azure::SDK::Core::Error'), 'AuthenticationError does not inherit Core::Error');
+    ok(!$err->can('body'), 'AuthenticationError exposes no raw body accessor');
+    ok(!exists $err->as_hashref->{body}, 'as_hashref contains no body key');
+
+    my $safe = $err->log_safe;
+    is($safe->{message}, 'token failed forged line', 'log_safe collapses CR/LF in message');
+    is($safe->{code},    'invalid_client ',          'log_safe collapses newline in code');
+    is($safe->{status},  401,                        'status preserved');
+    unlike($err->to_string, qr/[\r\n]/, 'to_string is single-line');
+
+    eval { Azure::SDK::Core::AuthenticationError->new(status => 401) };
+    like($@, qr/requires a message/, 'missing message rejected');
+
+    eval { $err->throw };
+    my $caught = $@;
+    isa_ok($caught, 'Azure::SDK::Core::AuthenticationError');
 };
 
 done_testing();
