@@ -86,8 +86,8 @@ export async function createCanvasServer(controller) {
       try {
         const body = await readJsonBody(req);
         const step = Number(body.step);
-        if (!Number.isInteger(step) || step < 1 || step > 10) {
-          sendJson(res, 400, { error: 'step must be an integer 1..10' });
+        if (!Number.isFinite(step) || step < 1 || step > 10) {
+          sendJson(res, 400, { error: 'step must be a valid roadmap step number (1..10, e.g. 6.5)' });
           return;
         }
         await controller.selectStep(step);

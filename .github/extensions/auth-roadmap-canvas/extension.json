@@ -14,10 +14,10 @@
             "description": "Path to auth-roadmap.md (defaults to docs/plans/auth-roadmap/auth-roadmap.md)."
           },
           "step": {
-            "type": "integer",
+            "type": "number",
             "minimum": 1,
             "maximum": 10,
-            "description": "Optional step number (1-10) to focus immediately."
+            "description": "Optional step number (1-10, including decimal sub-steps like 6.5) to focus immediately."
           },
           "decisionId": {
             "type": "string",
@@ -33,7 +33,7 @@
             "type": "object",
             "properties": {
               "step": {
-                "type": "integer",
+                "type": "number",
                 "minimum": 1,
                 "maximum": 10
               }

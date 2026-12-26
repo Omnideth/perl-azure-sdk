@@ -31,6 +31,7 @@ Visual roadmap and decision canvases:
 | 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ✅ Done |
 | 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | ✅ Done |
 | 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ✅ Done |
+| 6.5 | [Surface explicit per-case xUnit `[Theory]` results for Aspire integration tests](#65-surface-explicit-per-case-xunit-theory-results-for-aspire-integration-tests) | 5 | ⬜ Planned |
 | 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⬜ Planned |
 | 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⬜ Planned |
 | 9 | [Build Storage SAS issuance and user-delegation SAS](#9-build-storage-sas-issuance-and-user-delegation-sas) | 1 for account/service SAS; 6 and 8 for user-delegation SAS | ⬜ Planned |
@@ -667,6 +668,61 @@ Gate: met. All foundation unit tests pass offline with zero secret leakage
 
 [Back to roadmap overview](#roadmap-overview)
 
+## 6.5. Surface Explicit Per-Case xUnit `[Theory]` Results For Aspire Integration Tests
+
+Outcome: xUnit Aspire test suites explicitly declare and assert individual
+success and failure scenarios (via `[Theory]` / `[InlineData]` or parameterized
+Perl scenario execution) so Test Explorer and CI report the exact passing or
+failing case directly instead of hiding multiple TAP assertions behind one
+opaque `[Fact]`.
+
+Status: ⬜ Planned (Step 5 complete; ready to begin before Step 7).
+
+Affected files and components:
+`tests/aspire/PerlAzureSdk.AspireTesting/`,
+`tests/aspire/Storage.{Blobs,Queues,Tables}.Tests/*StorageTests.cs`,
+`tests/integration/storage/{blob,queue,table}-http-opt-in.t` (and any shared
+scenario runner/harness), and `docs/guides/testing.md`.
+
+- [ ] Design how xUnit passes a scenario selector / expectation (expected
+  success vs expected failure + expected error pattern) to an Aspire-managed
+  Perl test resource (or parses structured per-case results) without leaking
+  secrets or incurring unnecessary AppHost restarts.
+- [ ] Refactor the Step 5 non-loopback HTTP opt-in integration tests across
+  Blobs, Queues, and Tables into explicit xUnit `[Theory]` tests with
+  `[InlineData]` rows covering each failure case (derived
+  `DefaultEndpointsProtocol=http`, unopted non-loopback HTTP, path/port/host
+  mismatch, malformed opt-in, SAS opt-in rejection) and the matching-endpoint
+  wire round-trip success case.
+- [ ] Verify failure diagnostics: intentionally breaking one `[InlineData]`
+  case surfaces that exact case name, expected outcome, and actual error in
+  xUnit output without needing to manually parse a monolithic TAP stream.
+- [ ] Document the `[Theory]` pattern in `docs/guides/testing.md` so upcoming
+  Step 7/8 Entra Aspire integration tests adopt the same explicit reporting
+  convention from day one.
+
+Constraints: must preserve redaction of `AccountKey`, SAS tokens, and future
+bearer tokens in xUnit output and bounded log collectors; must keep Aspire
+suite execution fast by reusing the running AppHost fixture across `[Theory]`
+cases rather than restarting Azurite per row.
+
+Alternatives: keeping monolithic Perl `.t` scripts behind a single `[Fact]`
+minimizes C# glue code, but hides which specific negative or positive case
+failed until a developer inspects raw TAP logs; introducing a parameterized
+`[Theory]` harness gives immediate case-level visibility in VS Code Test
+Explorer and CI TRX reports.
+
+Focused validation: `dotnet test` across `Storage.Blobs.Tests`,
+`Storage.Queues.Tests`, and `Storage.Tables.Tests` showing individual passing
+`[Theory]` rows for every failure and success scenario, plus a verified
+negative check confirming a broken case fails with clear per-case attribution.
+
+Gate: all three Storage Aspire suites expose explicit per-case `[Theory]`
+success and failure tests, pass cleanly against Azurite, and establish the
+documented pattern for Steps 7–8.
+
+[Back to roadmap overview](#roadmap-overview)
+
 ## 7. Implement Hosted, Federated, And CLI Credential Chain
 
 Outcome: applications can authenticate seamlessly across local development,
@@ -1043,6 +1099,7 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-26 14:55:00 -06:00` | Added Step 6.5 (`⬜ Planned`) before Step 7 to surface explicit per-case xUnit `[Theory]` pass/failure assertions for Aspire-managed Perl integration tests (starting with the Step 5 non-loopback HTTP opt-in suites across Blobs, Queues, and Tables) instead of opaque single-`[Fact]` TAP wrappers. |
 | `2026-12-26 14:15:00 -06:00` | Completed Step 5 (`✅ Done`, 6/6): enforced HTTPS by default outside loopback (`localhost`, `127.0.0.1`, `[::1]`) in Blob, Queue, and Table `Uri` and `ConnectionString` parsers (rejecting remote `http://` and derived `DefaultEndpointsProtocol=http`); added explicit endpoint-bound `allow_http_endpoint` opt-in across `Uri`, `ConnectionString`, and `Blobs`/`Queues`/`Tables` Shared Key constructors (rejected on SAS); added dedicated `test-emulator-{blob,queue,table}-http-opt-in` Aspire integration resources and xUnit tests proving real non-loopback `azurite.localhost` HTTP round-trips; documented loopback and non-Aspire container-network usage in `current-auth-options.md` and POD; verified full offline Perl suite (`36 files, 340 tests, PASS`) and all three Aspire Azurite suites (`Storage.Blobs.Tests` 25/25, `Storage.Queues.Tests` 22/22, `Storage.Tables.Tests` 22/22, PASS). |
 | `2026-12-24 11:50:00 -06:00` | Completed Step 6 (`✅ Done`, 6/6) and unblocked Steps 7 and 8: implemented Core `AccessToken`, `TokenRequestContext`, `TokenCredential`, and `Policy::BearerToken` (remote HTTPS enforcement, Bearer-only check, `401 WWW-Authenticate` CAE claims & optional multi-tenant single-retry); implemented Identity `AuthenticationFailedError`, `CredentialUnavailableError`, fork-safe `TokenCache`, `OAuthClient` (sovereign allowlist, CAE `xms_cc` merge, RFC 6749 error normalization, internal transient retry, secret redaction), `ClientSecretCredential`, `WorkloadIdentityCredential` (K8s symlink tolerance, 64 KiB cap, 5-min TTL), and `EnvironmentCredential` (Gate 2.4 fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`); verified full unit suite (`30 files, 260 tests, PASS`). |
 | `2026-12-24 10:42:00 -06:00` | Completed Step 4 (`✅ Done`, 6/6) and unblocked Step 6: set `max_redirect => 0` and added `no_proxy => 1` in `Core::Transport::Default`; added per-try `Storage::DateHeader` wired into Blob, Queue, and Table for non-SharedKey requests; enforced Gate 2.6 strict `ClientOptions->credential` rejection across all 4 service clients and `TokenCredential` rejection in `ClientOptions`; added standalone `Core::AuthenticationError` (no raw `body` field) and terminal check in `Core::Policy::Retry`; updated `MANIFEST`; verified full unit suite (`28 files, 248 tests, PASS`). |

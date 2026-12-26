@@ -30,7 +30,7 @@ function parseOverviewTable(markdown) {
     if (!line.trim().startsWith('|')) continue;
     const cells = line.split('|').slice(1, -1).map((c) => c.trim());
     if (cells.length < 4) continue;
-    if (!/^\d+$/.test(cells[0])) continue;
+    if (!/^\d+(?:\.\d+)?$/.test(cells[0])) continue;
 
     const stepNum = Number(cells[0]);
     const linkMatch = cells[1].match(/^\[([^\]]+)\]\(#([^)]+)\)$/);
@@ -53,7 +53,7 @@ function parseOverviewTable(markdown) {
 
 function parseStepSections(markdown) {
   const sections = new Map();
-  const headingRegex = /^## (\d+)\.\s+(.+)$/gm;
+  const headingRegex = /^## (\d+(?:\.\d+)?)\.\s+(.+)$/gm;
   const matches = [...markdown.matchAll(headingRegex)];
 
   for (let i = 0; i < matches.length; i += 1) {
@@ -63,7 +63,7 @@ function parseStepSections(markdown) {
     const start = match.index + match[0].length;
     const end = i + 1 < matches.length ? matches[i + 1].index : markdown.length;
     let body = markdown.slice(start, end);
-    const nextNonStep = body.search(/\r?\n## (?!\d+\.)/);
+    const nextNonStep = body.search(/\r?\n## (?!\d+(?:\.\d+)?\.)/);
     if (nextNonStep !== -1) {
       body = body.slice(0, nextNonStep);
     }
@@ -157,6 +157,10 @@ export const ROADMAP_EDGES = [
   { from: 6, to: 9, kind: 'partial', label: 'User-Delegation SAS' },
   { from: 8, to: 9, kind: 'partial', label: 'User-Delegation SAS' },
   { from: 4, to: 10, kind: 'partial', label: 'Live gates' },
+  { from: 5, to: 6.5, kind: 'hard', label: 'HTTP opt-in tests' },
+  { from: 6, to: 6.5, kind: 'partial', label: 'Before Entra suites' },
+  { from: 6.5, to: 7, kind: 'partial', label: 'xUnit Theory pattern' },
+  { from: 6.5, to: 8, kind: 'partial', label: 'xUnit Theory pattern' },
   { from: 5, to: 10, kind: 'partial', label: 'Live gates' },
   { from: 6, to: 10, kind: 'partial', label: 'Live Entra' },
   { from: 7, to: 10, kind: 'partial', label: 'Live MI/CLI' },
@@ -166,16 +170,17 @@ export const ROADMAP_EDGES = [
 
 // Spatial DAG coordinates (SVG viewBox 1280 x 560).
 export const STEP_LAYOUT = {
-  1:  { x: 40,   y: 220, col: 0, track: 'Foundation' },
-  2:  { x: 250,  y: 55,  col: 1, track: 'Entra Decisions' },
-  3:  { x: 250,  y: 220, col: 1, track: 'Protocol Research' },
-  5:  { x: 250,  y: 415, col: 1, track: 'Shared Key Track' },
-  4:  { x: 465,  y: 135, col: 2, track: 'Core Prerequisites' },
-  6:  { x: 675,  y: 135, col: 3, track: 'Identity Core' },
-  7:  { x: 885,  y: 45,  col: 4, track: 'Credential Chain' },
-  8:  { x: 885,  y: 205, col: 4, track: 'Client Retrofit' },
-  9:  { x: 885,  y: 375, col: 4, track: 'SAS Issuance' },
-  10: { x: 1090, y: 205, col: 5, track: 'Live Validation' },
+  1:   { x: 40,   y: 220, col: 0, track: 'Foundation' },
+  2:   { x: 250,  y: 55,  col: 1, track: 'Entra Decisions' },
+  3:   { x: 250,  y: 220, col: 1, track: 'Protocol Research' },
+  5:   { x: 250,  y: 415, col: 1, track: 'Shared Key Track' },
+  4:   { x: 465,  y: 135, col: 2, track: 'Core Prerequisites' },
+  6:   { x: 675,  y: 135, col: 3, track: 'Identity Core' },
+  6.5: { x: 675,  y: 335, col: 3, track: 'xUnit Surface' },
+  7:   { x: 885,  y: 45,  col: 4, track: 'Credential Chain' },
+  8:   { x: 885,  y: 205, col: 4, track: 'Client Retrofit' },
+  9:   { x: 885,  y: 375, col: 4, track: 'SAS Issuance' },
+  10:  { x: 1090, y: 205, col: 5, track: 'Live Validation' },
 };
 
 export async function parseRoadmapFile(roadmapPath) {

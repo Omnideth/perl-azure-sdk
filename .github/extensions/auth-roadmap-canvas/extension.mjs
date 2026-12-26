@@ -45,8 +45,8 @@ async function openInstance({ instanceId, input }) {
   let dirty = false;
   if (opts.step !== undefined) {
     const stepNum = Number(opts.step);
-    if (!Number.isInteger(stepNum) || stepNum < 1 || stepNum > 10) {
-      throw new CanvasError('INVALID_INPUT', 'step must be an integer between 1 and 10.');
+    if (!Number.isFinite(stepNum) || stepNum < 1 || stepNum > 10) {
+      throw new CanvasError('INVALID_INPUT', 'step must be a valid roadmap step number between 1 and 10 (e.g. 6.5).');
     }
     uiState.selectedStep = stepNum;
     uiState.activeView = 'map';
@@ -136,8 +136,8 @@ const actionHandlers = {
   select_step: async ({ instanceId, input }) => {
     const inst = getInstanceOrThrow(instanceId);
     const step = Number(input?.step);
-    if (!Number.isInteger(step) || step < 1 || step > 10) {
-      throw new CanvasError('INVALID_INPUT', 'step must be an integer between 1 and 10.');
+    if (!Number.isFinite(step) || step < 1 || step > 10) {
+      throw new CanvasError('INVALID_INPUT', 'step must be a valid roadmap step number between 1 and 10 (e.g. 6.5).');
     }
     inst.uiState.selectedStep = step;
     inst.uiState.focusedDecisionId = null;
