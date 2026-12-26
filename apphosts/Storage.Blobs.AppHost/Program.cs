@@ -88,6 +88,16 @@ public partial class Program
                     .WaitFor(blobs)
                     .WithExplicitStart()
                     .WithEnvironment(IntegrationTestMarker, "1");
+
+                builder.AddPerlScript(
+                    "test-emulator-blob-http-opt-in",
+                    "../../tests/integration/storage",
+                    "blob-http-opt-in.t")
+                    .WithReference(blobs)
+                    .WaitFor(blobs)
+                    .WithExplicitStart()
+                    .WithEnvironment("AZURE_SDK_TEST_MODE", target)
+                    .WithEnvironment(IntegrationTestMarker, "1");
             }
 
             builder.AddPerlScript(

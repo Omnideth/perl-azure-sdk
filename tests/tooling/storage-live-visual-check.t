@@ -141,16 +141,17 @@ local $ENV{AZURE_SDK_TEST_MODE} = 'live';
             like($@, qr/did not inject/, 'missing credential fails explicitly');
             is(scalar $transport->seen->@*, 4, 'no extra requests');
         };
-        for my $unsafe (
-            "DefaultEndpointsProtocol=https;AccountName=production;AccountKey=$key",
-            "$connection;$endpoint_name=http://perlsdklivetest.$service.core.windows.net",
-            "$connection;$endpoint_name=https://production.$service.core.windows.net",
-            'DefaultEndpointsProtocol=https;AccountName=perlsdklivetest;SharedAccessSignature=sv=2025-11-05&sig=synthetic',
+        for my $case (
+            [ "DefaultEndpointsProtocol=https;AccountName=production;AccountKey=$key", qr/requires perlsdklivetest Shared Key/ ],
+            [ "$connection;$endpoint_name=http://perlsdklivetest.$service.core.windows.net", qr/endpoint must use HTTPS outside loopback/ ],
+            [ "$connection;$endpoint_name=https://production.$service.core.windows.net", qr/requires perlsdklivetest Shared Key/ ],
+            [ 'DefaultEndpointsProtocol=https;AccountName=perlsdklivetest;SharedAccessSignature=sv=2025-11-05&sig=synthetic', qr/requires perlsdklivetest Shared Key/ ],
         ) {
+            my ($unsafe, $expected_error) = $case->@*;
             subtest "$service rejects unsafe target" => sub {
                 local $ENV{$alias} = $unsafe;
                 do $script;
-                like($@, qr/requires perlsdklivetest Shared Key/, 'guard rejects before requests');
+                like($@, $expected_error, 'guard rejects before requests');
                 unlike("$@", qr/\Q$key\E/, 'credential not disclosed');
                 is(scalar $transport->seen->@*, 4, 'no extra requests');
             };

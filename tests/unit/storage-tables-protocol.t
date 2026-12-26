@@ -6,6 +6,7 @@ use lib "$Bin/../../src/lib";
 use Test::More;
 use MIME::Base64 qw(encode_base64);
 
+use Azure::SDK::Storage::Tables;
 use Azure::SDK::Storage::Tables::ConnectionString;
 use Azure::SDK::Storage::Tables::Serializer;
 use Azure::SDK::Storage::Tables::Uri;
@@ -62,6 +63,49 @@ subtest 'Table SAS connection strings redact and reject mixed credentials' => su
     ) };
     like($@, qr/cannot be combined/, 'key plus SAS rejected');
     unlike($@, qr/secret-value/, 'rejection does not reveal the SAS');
+};
+
+subtest 'Table remote HTTP enforcement and endpoint-bound emulator opt-in' => sub {
+    eval {
+        Azure::SDK::Storage::Tables::ConnectionString->parse(
+            "DefaultEndpointsProtocol=http;AccountName=myaccount;AccountKey=$account_key"
+        );
+    };
+    like($@, qr/Table endpoint must use HTTPS outside loopback/, 'derived DefaultEndpointsProtocol=http rejected');
+
+    my $container_endpoint = 'http://azure-storage-emulator-azurite:10002/devstoreaccount1';
+    my $container_cs = "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$account_key;TableEndpoint=$container_endpoint";
+
+    eval { Azure::SDK::Storage::Tables::ConnectionString->parse($container_cs) };
+    like($@, qr/Table endpoint must use HTTPS outside loopback/, 'unopted container HTTP rejected');
+
+    my $opted = Azure::SDK::Storage::Tables::ConnectionString->parse(
+        $container_cs,
+        allow_http_endpoint => "$container_endpoint/",
+    );
+    is($opted->table_endpoint, $container_endpoint, 'matching allow_http_endpoint accepted');
+
+    my $client = Azure::SDK::Storage::Tables->new(
+        connection_string   => $container_cs,
+        allow_http_endpoint => $container_endpoint,
+    );
+    is($client->uri->endpoint, $container_endpoint, 'Tables->new forwards allow_http_endpoint');
+
+    eval {
+        Azure::SDK::Storage::Tables::ConnectionString->parse(
+            $container_cs,
+            allow_http_endpoint => 'http://azure-storage-emulator-azurite:10002/otheraccount',
+        );
+    };
+    like($@, qr/unless it matches allow_http_endpoint/, 'mismatched path rejected');
+
+    eval {
+        Azure::SDK::Storage::Tables::ConnectionString->parse(
+            "TableEndpoint=$container_endpoint;SharedAccessSignature=sp=r&sig=secret-value",
+            allow_http_endpoint => $container_endpoint,
+        );
+    };
+    like($@, qr/allow_http_endpoint is only supported for Shared Key/, 'SAS connection string rejects allow_http_endpoint');
 };
 
 subtest 'connection string rejects ambiguous and unsafe input' => sub {

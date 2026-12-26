@@ -731,8 +731,8 @@ export const DECISIONS = [
     step: 5,
     gateCode: 'Step 5',
     title: 'Shared Key Remote-HTTP Enforcement vs Aspire Emulators',
-    state: 'in-progress',
-    summary: 'Reject remote plaintext HTTP in Storage Shared Key parsers by default, while supporting Aspire container hostnames via an explicit endpoint-bound opt-in.',
+    state: 'locked',
+    summary: 'DONE (6/6 Complete): Blob, Queue, and Table Shared Key parsers enforce HTTPS outside loopback by default and support non-loopback HTTP emulators via explicit endpoint-bound allow_http_endpoint; verified by offline suite (36 files, 340 tests) and Aspire Azurite suites including dedicated test-emulator-*-http-opt-in wire tests (Blobs 25/25, Queues 22/22, Tables 22/22).',
     sdkComparison: [
       { sdk: '.NET / Python / JS', note: 'Allow explicit emulator endpoints (UseDevelopmentStorage / custom URI) while defaulting production Storage to HTTPS' },
     ],

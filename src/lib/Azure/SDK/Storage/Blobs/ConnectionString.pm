@@ -26,6 +26,7 @@ class Azure::SDK::Storage::Blobs::ConnectionString {
     field $account_name  :param :reader = undef;
     field $account_key   :param         = undef;
     field $shared_access_signature :param = undef;
+    field $allow_http_endpoint :param :reader = undef;
 
     field $endpoint_path :reader = undef;
     field $credential            = undef;
@@ -33,6 +34,8 @@ class Azure::SDK::Storage::Blobs::ConnectionString {
     ADJUST {
         croak 'AccountKey cannot be combined with SharedAccessSignature'
             if defined $account_key && defined $shared_access_signature;
+        croak 'allow_http_endpoint is only supported for Shared Key connection strings'
+            if defined $shared_access_signature && defined $allow_http_endpoint;
         croak 'Azure::SDK::Storage::Blobs::ConnectionString requires an account_key or SharedAccessSignature'
             unless defined $account_key || defined $shared_access_signature;
         croak 'Azure::SDK::Storage::Blobs::ConnectionString requires an account_name for Shared Key'
@@ -48,7 +51,12 @@ class Azure::SDK::Storage::Blobs::ConnectionString {
             if defined $account_key && !_looks_like_base64($account_key);
 
         ( $blob_endpoint, $endpoint_path )
-            = Azure::SDK::Storage::Blobs::Uri->normalize_endpoint($blob_endpoint);
+            = Azure::SDK::Storage::Blobs::Uri->normalize_endpoint(
+                $blob_endpoint,
+                ( defined $allow_http_endpoint
+                    ? ( allow_http_endpoint => $allow_http_endpoint )
+                    : () ),
+            );
 
         $account_key = Azure::SDK::Core::SecretString->new(value => $account_key)
             if defined $account_key;
@@ -65,7 +73,11 @@ class Azure::SDK::Storage::Blobs::ConnectionString {
     # Class method: parse a Storage connection string. Both the account form the
     # Azure portal emits and the explicit-endpoint form emulators emit are
     # accepted.
-    sub parse ( $class, $text ) {
+    sub parse ( $class, $text, %options ) {
+        for my $name ( sort keys %options ) {
+            croak "Unknown option '$name' for ${class}->parse"
+                unless $name eq 'allow_http_endpoint';
+        }
         croak 'Azure::SDK::Storage::Blobs::ConnectionString->parse requires a connection string'
             unless defined $text && length $text;
 
@@ -120,6 +132,9 @@ class Azure::SDK::Storage::Blobs::ConnectionString {
             account_key   => $fields{accountkey},
             blob_endpoint => $endpoint,
             shared_access_signature => $fields{sharedaccesssignature},
+            ( defined $options{allow_http_endpoint}
+                ? ( allow_http_endpoint => $options{allow_http_endpoint} )
+                : () ),
         );
     }
 
@@ -242,7 +257,11 @@ published on. Supply C<BlobEndpoint> instead.
 C<BlobEndpoint>, when supplied, must be an absolute C<http>/C<https> URI with a
 host and without userinfo, query, fragment, or relative path segments. The same
 rules are applied by L<Azure::SDK::Storage::Blobs::Uri>, so an endpoint faces one
-set of checks however it was configured.
+set of checks however it was configured. Plaintext C<http://> is accepted
+automatically only for loopback hosts (C<localhost>, C<127.0.0.1>, C<::1>); any
+non-loopback C<http://> endpoint (including derived
+C<DefaultEndpointsProtocol=http>) is rejected unless the caller explicitly
+passes a matching C<allow_http_endpoint> option to C<parse> or C<new>.
 
 =item *
 

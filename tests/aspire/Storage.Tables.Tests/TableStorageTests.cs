@@ -36,4 +36,14 @@ public sealed class TableStorageTests(
         output.WriteLine(fixture.GetAppHostOutput());
         output.WriteLine(resourceOutput);
     }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task TableHttpOptIn_RejectsUnoptedAndMismatched_AndAllowsMatchingEndpoint()
+    {
+        var resourceOutput = await fixture.RunResourceAsync("test-emulator-table-http-opt-in");
+
+        output.WriteLine(fixture.GetAppHostOutput());
+        output.WriteLine(resourceOutput);
+    }
 }

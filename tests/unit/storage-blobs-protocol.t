@@ -7,6 +7,7 @@ use Test::More;
 use File::Spec;
 
 use_ok('Azure::SDK::Core::Page');
+use_ok('Azure::SDK::Storage::Blobs');
 use_ok('Azure::SDK::Storage::Blobs::ConnectionString');
 use_ok('Azure::SDK::Storage::Blobs::Uri');
 use_ok('Azure::SDK::Storage::Blobs::BlobItem');
@@ -225,19 +226,86 @@ subtest 'protocol handling for derived endpoints' => sub {
         'https is the default when DefaultEndpointsProtocol is absent',
     );
 
-    my $explicit_http = attempt(
-        'a connection string requesting http parses',
-        sub {
-            $CONNECTION_STRING_CLASS->parse(
-                "DefaultEndpointsProtocol=http;AccountName=storagesample;AccountKey=$KEY"
-            );
-        },
-    ) or return;
-    is(
-        $explicit_http->blob_endpoint,
-        'http://storagesample.blob.core.windows.net',
-        'an explicitly requested http endpoint is honored',
+    eval {
+        $CONNECTION_STRING_CLASS->parse(
+            "DefaultEndpointsProtocol=http;AccountName=storagesample;AccountKey=$KEY"
+        );
+    };
+    like(
+        $@,
+        qr/Blob endpoint must use HTTPS outside loopback/,
+        'derived DefaultEndpointsProtocol=http is rejected without opt-in',
     );
+};
+
+subtest 'remote HTTP enforcement and endpoint-bound emulator opt-in' => sub {
+    for my $loopback (
+        'http://127.0.0.1:10000/devstoreaccount1',
+        'http://localhost:10000/devstoreaccount1',
+        'http://[::1]:10000/devstoreaccount1',
+    ) {
+        my $conn = $CONNECTION_STRING_CLASS->parse(
+            "AccountName=devstoreaccount1;AccountKey=$KEY;BlobEndpoint=$loopback"
+        );
+        is( $conn->blob_endpoint, $loopback, "loopback HTTP allowed by default: $loopback" );
+    }
+
+    my $container_endpoint = 'http://azure-storage-emulator-azurite:10000/devstoreaccount1';
+    my $container_cs = "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$KEY;BlobEndpoint=$container_endpoint;";
+
+    eval { $CONNECTION_STRING_CLASS->parse($container_cs) };
+    like( $@, qr/Blob endpoint must use HTTPS outside loopback/, 'unopted container HTTP rejected' );
+
+    my $opted = $CONNECTION_STRING_CLASS->parse(
+        $container_cs,
+        allow_http_endpoint => "$container_endpoint/",
+    );
+    is( $opted->blob_endpoint, $container_endpoint, 'exact allow_http_endpoint opts in container host (trailing slash normalized)' );
+    is( $URI_CLASS->from_connection_string($opted)->endpoint, $container_endpoint, 'Uri->from_connection_string preserves opt-in' );
+
+    my $client = Azure::SDK::Storage::Blobs->new(
+        connection_string   => $container_cs,
+        allow_http_endpoint => $container_endpoint,
+    );
+    is( $client->uri->endpoint, $container_endpoint, 'Blobs->new forwards allow_http_endpoint' );
+
+    for my $mismatch (
+        'http://other-azurite:10000/devstoreaccount1',
+        'http://azure-storage-emulator-azurite:10001/devstoreaccount1',
+        'http://azure-storage-emulator-azurite:10000/otheraccount',
+    ) {
+        eval {
+            $CONNECTION_STRING_CLASS->parse( $container_cs, allow_http_endpoint => $mismatch );
+        };
+        like( $@, qr/unless it matches allow_http_endpoint/, "mismatched allow_http_endpoint rejected: $mismatch" );
+    }
+
+    for my $bad_opt (
+        'https://azure-storage-emulator-azurite:10000/devstoreaccount1',
+        'http://user:pass@azure-storage-emulator-azurite:10000/devstoreaccount1',
+        'http://azure-storage-emulator-azurite:10000/devstoreaccount1?sig=x',
+    ) {
+        eval {
+            $CONNECTION_STRING_CLASS->parse( $container_cs, allow_http_endpoint => $bad_opt );
+        };
+        like( $@, qr/allow_http_endpoint must be an absolute http URI/, "malformed allow_http_endpoint rejected: $bad_opt" );
+    }
+
+    eval {
+        $CONNECTION_STRING_CLASS->parse(
+            "BlobEndpoint=$container_endpoint;SharedAccessSignature=sp=r&sig=secret",
+            allow_http_endpoint => $container_endpoint,
+        );
+    };
+    like( $@, qr/allow_http_endpoint is only supported for Shared Key/, 'SAS connection string rejects allow_http_endpoint' );
+
+    eval {
+        Azure::SDK::Storage::Blobs->new(
+            connection_string   => $opted,
+            allow_http_endpoint => $container_endpoint,
+        );
+    };
+    like( $@, qr/cannot be combined with a pre-parsed ConnectionString/, 'pre-parsed ConnectionString rejects duplicate allow_http_endpoint' );
 };
 
 subtest 'an explicit BlobEndpoint still overrides derivation' => sub {
@@ -389,17 +457,20 @@ subtest 'continuation markers round-trip through the URI builder' => sub {
 # connection string and no path-style heuristic.
 subtest 'endpoint path is derived from the endpoint alone' => sub {
     my %expected = (
-        'ip endpoint style'        => [ 'http://127.0.0.1:10000/devstoreaccount1',                     '/devstoreaccount1' ],
-        'container hostname'       => [ 'http://docker_container:10000/devstoreaccount1',              '/devstoreaccount1' ],
-        'named azurite host'       => [ 'http://azure-storage-emulator-azurite:10000/devstoreaccount1', '/devstoreaccount1' ],
-        'trailing slash'           => [ 'http://127.0.0.1:10000/devstoreaccount1/',                    '/devstoreaccount1' ],
-        'production endpoint'      => [ 'https://myacct.blob.core.windows.net',                        ''                  ],
-        'production with slash'    => [ 'https://myacct.blob.core.windows.net/',                       ''                  ],
+        'ip endpoint style'        => [ 'http://127.0.0.1:10000/devstoreaccount1',                     '/devstoreaccount1', undef ],
+        'container hostname'       => [ 'http://docker_container:10000/devstoreaccount1',              '/devstoreaccount1', 'http://docker_container:10000/devstoreaccount1' ],
+        'named azurite host'       => [ 'http://azure-storage-emulator-azurite:10000/devstoreaccount1', '/devstoreaccount1', 'http://azure-storage-emulator-azurite:10000/devstoreaccount1' ],
+        'trailing slash'           => [ 'http://127.0.0.1:10000/devstoreaccount1/',                    '/devstoreaccount1', undef ],
+        'production endpoint'      => [ 'https://myacct.blob.core.windows.net',                        '',                  undef ],
+        'production with slash'    => [ 'https://myacct.blob.core.windows.net/',                       '',                  undef ],
     );
 
     for my $label ( sort keys %expected ) {
-        my ( $endpoint, $path ) = @{ $expected{$label} };
-        my $uri = Azure::SDK::Storage::Blobs::Uri->new( endpoint => $endpoint );
+        my ( $endpoint, $path, $allow_http ) = @{ $expected{$label} };
+        my $uri = Azure::SDK::Storage::Blobs::Uri->new(
+            endpoint => $endpoint,
+            ( defined $allow_http ? ( allow_http_endpoint => $allow_http ) : () ),
+        );
         is( $uri->endpoint_path, $path, "derives endpoint path: $label" );
         is(
             $uri->for_blob( 'phase3-files', 'alpha.txt' )->{canonical_path},
@@ -474,13 +545,17 @@ subtest 'endpoint_path is derived, never supplied' => sub {
 
 subtest 'the request URL always contains the path that gets signed' => sub {
     my @endpoints = (
-        'http://127.0.0.1:58354/devstoreaccount1',
-        'https://storagesample.blob.core.windows.net',
-        'http://azure-storage-emulator-azurite:10000/devstoreaccount1',
+        [ 'http://127.0.0.1:58354/devstoreaccount1',                       undef ],
+        [ 'https://storagesample.blob.core.windows.net',                   undef ],
+        [ 'http://azure-storage-emulator-azurite:10000/devstoreaccount1', 'http://azure-storage-emulator-azurite:10000/devstoreaccount1' ],
     );
 
-    for my $endpoint (@endpoints) {
-        my $uri = $URI_CLASS->new( endpoint => $endpoint );
+    for my $entry (@endpoints) {
+        my ( $endpoint, $allow_http ) = @{$entry};
+        my $uri = $URI_CLASS->new(
+            endpoint => $endpoint,
+            ( defined $allow_http ? ( allow_http_endpoint => $allow_http ) : () ),
+        );
 
         for my $name ( 'alpha-blob.txt', "nested/path with space/\x{e5}\x{df}.txt" ) {
             my $target = $uri->for_blob( 'phase3-files', $name );

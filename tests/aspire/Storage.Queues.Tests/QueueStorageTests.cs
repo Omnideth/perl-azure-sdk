@@ -36,4 +36,14 @@ public sealed class QueueStorageTests(
         output.WriteLine(fixture.GetAppHostOutput());
         output.WriteLine(resourceOutput);
     }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task QueueHttpOptIn_RejectsUnoptedAndMismatched_AndAllowsMatchingEndpoint()
+    {
+        var resourceOutput = await fixture.RunResourceAsync("test-emulator-queue-http-opt-in");
+
+        output.WriteLine(fixture.GetAppHostOutput());
+        output.WriteLine(resourceOutput);
+    }
 }

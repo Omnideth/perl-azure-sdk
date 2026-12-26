@@ -24,10 +24,11 @@ class Azure::SDK::Storage::Tables {
 
     use constant API_VERSION => '2025-11-05';
 
-    field $connection_string :param = undef;
-    field $endpoint          :param = undef;
-    field $credential        :param = undef;
-    field $options           :param = undef;
+    field $connection_string   :param = undef;
+    field $endpoint            :param = undef;
+    field $credential          :param = undef;
+    field $allow_http_endpoint :param = undef;
+    field $options             :param = undef;
 
     field $connection :reader = undef;
     field $uri        :reader = undef;
@@ -41,10 +42,21 @@ class Azure::SDK::Storage::Tables {
         my $auth_credential;
         my @signers;
         if (defined $connection_string) {
-            $connection = blessed($connection_string)
-                && $connection_string->isa('Azure::SDK::Storage::Tables::ConnectionString')
-                ? $connection_string
-                : Azure::SDK::Storage::Tables::ConnectionString->parse($connection_string);
+            if (blessed($connection_string)
+                && $connection_string->isa('Azure::SDK::Storage::Tables::ConnectionString'))
+            {
+                croak 'allow_http_endpoint cannot be combined with a pre-parsed ConnectionString'
+                    if defined $allow_http_endpoint;
+                $connection = $connection_string;
+            }
+            else {
+                $connection = Azure::SDK::Storage::Tables::ConnectionString->parse(
+                    $connection_string,
+                    (defined $allow_http_endpoint
+                        ? (allow_http_endpoint => $allow_http_endpoint)
+                        : ()),
+                );
+            }
             $uri = Azure::SDK::Storage::Tables::Uri->from_connection_string($connection);
             $auth_credential = $connection->credential;
             push @signers, Azure::SDK::Storage::Tables::SharedKey->new(
@@ -53,6 +65,8 @@ class Azure::SDK::Storage::Tables {
             ) if $auth_credential->isa('Azure::SDK::Core::Credential::SharedKey');
         }
         else {
+            croak 'allow_http_endpoint is only supported for Shared Key connection_string authentication'
+                if defined $allow_http_endpoint;
             croak 'Table endpoint is required for SAS authentication'
                 unless defined $endpoint && length $endpoint;
             my $sas_url = URI->new($endpoint);

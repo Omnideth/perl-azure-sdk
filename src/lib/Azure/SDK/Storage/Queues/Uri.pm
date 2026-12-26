@@ -6,22 +6,34 @@ class Azure::SDK::Storage::Queues::Uri {
     use Carp qw(croak);
     use URI ();
 
-    field $endpoint      :param :reader = undef;
-    field $endpoint_path :reader = undef;
+    field $endpoint            :param :reader = undef;
+    field $allow_http_endpoint :param :reader = undef;
+    field $endpoint_path       :reader        = undef;
 
     ADJUST {
         croak 'Azure::SDK::Storage::Queues::Uri requires an endpoint'
             unless defined $endpoint && length $endpoint;
 
-        ( $endpoint, $endpoint_path ) = _normalize_endpoint($endpoint);
+        ( $endpoint, $endpoint_path )
+            = _normalize_endpoint( $endpoint, $allow_http_endpoint );
     }
 
     sub from_connection_string ( $class, $connection ) {
-        return $class->new( endpoint => $connection->queue_endpoint );
+        my $allow_http = $connection->can('allow_http_endpoint')
+            ? $connection->allow_http_endpoint
+            : undef;
+        return $class->new(
+            endpoint => $connection->queue_endpoint,
+            ( defined $allow_http ? ( allow_http_endpoint => $allow_http ) : () ),
+        );
     }
 
-    sub normalize_endpoint ( $class, $value ) {
-        return _normalize_endpoint($value);
+    sub normalize_endpoint ( $class, $value, %options ) {
+        for my $name ( sort keys %options ) {
+            croak "Unknown option '$name' for ${class}->normalize_endpoint"
+                unless $name eq 'allow_http_endpoint';
+        }
+        return _normalize_endpoint( $value, $options{allow_http_endpoint} );
     }
 
     method for_service ( $query = {} ) {
@@ -77,7 +89,7 @@ class Azure::SDK::Storage::Queues::Uri {
         return $bytes;
     }
 
-    sub _normalize_endpoint ($value) {
+    sub _normalize_endpoint ( $value, $allow_http_endpoint = undef ) {
         croak 'Queue endpoint is required'
             unless defined $value && length $value;
 
@@ -98,8 +110,53 @@ class Azure::SDK::Storage::Queues::Uri {
         croak 'Queue endpoint path must not contain relative segments'
             if $path =~ m{(?:\A|/)\.\.?(?:/|\z)};
 
+        my ($allowed_uri, $allowed_path);
+        if ( defined $allow_http_endpoint ) {
+            ( $allowed_uri, $allowed_path )
+                = _parse_allowed_http_endpoint($allow_http_endpoint);
+        }
+
+        if ( $uri->scheme eq 'http' && !_is_loopback_host( $uri->host ) ) {
+            croak 'Queue endpoint must use HTTPS outside loopback '
+                . '(pass allow_http_endpoint for a non-loopback HTTP emulator)'
+                unless defined $allowed_uri;
+            my $matches = lc( $uri->host ) eq lc( $allowed_uri->host )
+                && $uri->port == $allowed_uri->port
+                && $path eq $allowed_path;
+            croak 'Queue endpoint must use HTTPS outside loopback unless it matches allow_http_endpoint'
+                unless $matches;
+        }
+
         my $authority = $uri->scheme . '://' . $uri->authority;
         return ( $authority . $path, $path );
+    }
+
+    sub _is_loopback_host ($host) {
+        return defined $host
+            && $host =~ /\A(?:localhost|127\.0\.0\.1|\[?::1\]?)\z/i;
+    }
+
+    sub _parse_allowed_http_endpoint ($value) {
+        croak 'allow_http_endpoint must be an absolute http URI with a host '
+            . 'and no userinfo, query, fragment, or relative segments'
+            unless defined $value && !ref $value && length $value;
+
+        my $uri = URI->new($value);
+        croak 'allow_http_endpoint must be an absolute http URI with a host '
+            . 'and no userinfo, query, fragment, or relative segments'
+            unless defined $uri->scheme && $uri->scheme eq 'http'
+            && defined $uri->host && length $uri->host
+            && !defined $uri->userinfo
+            && !defined $uri->query
+            && !defined $uri->fragment;
+
+        my $path = $uri->path // '';
+        $path =~ s{/+\z}{};
+        croak 'allow_http_endpoint must be an absolute http URI with a host '
+            . 'and no userinfo, query, fragment, or relative segments'
+            if $path =~ m{(?:\A|/)\.\.?(?:/|\z)};
+
+        return ( $uri, $path );
     }
 
     sub _validate_queue_name ($name) {

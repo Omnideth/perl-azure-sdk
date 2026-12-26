@@ -52,6 +52,13 @@ public sealed class BlobStorageTests(
 
     [Fact]
     [Trait("Category", "Integration")]
+    public Task BlobHttpOptIn_RejectsUnoptedAndMismatched_AndAllowsMatchingEndpoint()
+    {
+        return RunResourceAsync("test-emulator-blob-http-opt-in");
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
     public async Task UploadFileCommand_ValidFile_ReturnsBoundedRedactedResult()
     {
         var container = $"apphost-command-{Guid.NewGuid():N}";

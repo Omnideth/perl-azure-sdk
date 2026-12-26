@@ -95,6 +95,49 @@ subtest 'Queue SAS connection strings redact and reject mixed credentials' => su
     unlike($@, qr/secret-value/, 'rejection does not reveal the SAS');
 };
 
+subtest 'Queue remote HTTP enforcement and endpoint-bound emulator opt-in' => sub {
+    eval {
+        Azure::SDK::Storage::Queues::ConnectionString->parse(
+            "DefaultEndpointsProtocol=http;AccountName=myaccount;AccountKey=$account_key"
+        );
+    };
+    like($@, qr/Queue endpoint must use HTTPS outside loopback/, 'derived DefaultEndpointsProtocol=http rejected');
+
+    my $container_endpoint = 'http://azure-storage-emulator-azurite:10001/devstoreaccount1';
+    my $container_cs = "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$account_key;QueueEndpoint=$container_endpoint";
+
+    eval { Azure::SDK::Storage::Queues::ConnectionString->parse($container_cs) };
+    like($@, qr/Queue endpoint must use HTTPS outside loopback/, 'unopted container HTTP rejected');
+
+    my $opted = Azure::SDK::Storage::Queues::ConnectionString->parse(
+        $container_cs,
+        allow_http_endpoint => "$container_endpoint/",
+    );
+    is($opted->queue_endpoint, $container_endpoint, 'matching allow_http_endpoint accepted');
+
+    my $client = Azure::SDK::Storage::Queues->new(
+        connection_string   => $container_cs,
+        allow_http_endpoint => $container_endpoint,
+    );
+    is($client->uri->endpoint, $container_endpoint, 'Queues->new forwards allow_http_endpoint');
+
+    eval {
+        Azure::SDK::Storage::Queues::ConnectionString->parse(
+            $container_cs,
+            allow_http_endpoint => 'http://azure-storage-emulator-azurite:10002/devstoreaccount1',
+        );
+    };
+    like($@, qr/unless it matches allow_http_endpoint/, 'mismatched port rejected');
+
+    eval {
+        Azure::SDK::Storage::Queues::ConnectionString->parse(
+            "QueueEndpoint=$container_endpoint;SharedAccessSignature=sp=r&sig=secret-value",
+            allow_http_endpoint => $container_endpoint,
+        );
+    };
+    like($@, qr/allow_http_endpoint is only supported for Shared Key/, 'SAS connection string rejects allow_http_endpoint');
+};
+
 subtest 'connection string rejects ambiguous and unsafe input' => sub {
     my %invalid = (
         'missing key' => [

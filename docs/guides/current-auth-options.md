@@ -74,11 +74,38 @@ AccountName=<account>;AccountKey=<base64-key>;TableEndpoint=https://<host>[/path
 
 Explicit endpoints support Aspire-managed emulators and custom endpoint
 layouts. They must be absolute HTTP or HTTPS URLs with a host and no userinfo,
-query string, fragment, or relative path segments. Use HTTPS outside local
-emulator environments. The Storage Shared Key parsers currently accept remote
-HTTP endpoints; that is an open security gate, not approval to send signed
-requests or data over plaintext outside an isolated emulator network. SAS
-credentials already reject remote HTTP.
+query string, fragment, or relative path segments. Both Storage Shared Key and
+SAS enforce HTTPS by default outside loopback (`localhost`, `127.0.0.1`,
+`[::1]`):
+
+- **Production Azure accounts** use HTTPS (`DefaultEndpointsProtocol=https` or
+  omitted, which defaults to `https`). Derived `DefaultEndpointsProtocol=http`
+  and unopted non-loopback `http://` endpoints are rejected before any request
+  is sent.
+- **Local loopback emulators** (Aspire-managed Azurite on host loopback, or a
+  standalone `azurite` / `docker run -p 10000:10000` instance at
+  `http://127.0.0.1:<port>/devstoreaccount1`) work over HTTP without extra
+  options.
+- **Non-loopback HTTP emulators** (for example, a Docker Compose or Aspire
+  container network hostname such as
+  `http://azurite:10000/devstoreaccount1`) require an explicit, endpoint-bound
+  `allow_http_endpoint` opt-in when constructing the Shared Key client,
+  `ConnectionString`, or `Uri`:
+
+```perl
+use Azure::SDK::Storage::Blobs;
+
+# Non-Aspire example: talking to Azurite over a Docker container network.
+my $client = Azure::SDK::Storage::Blobs->new(
+    connection_string   => $ENV{AZURE_STORAGE_CONNECTION_STRING},
+    allow_http_endpoint => 'http://azurite:10000/devstoreaccount1',
+);
+```
+
+Because `allow_http_endpoint` is bound to one normalized HTTP endpoint (scheme,
+host, port, and path), a configuration change that switches the connection
+string to a remote Azure account over HTTP is still rejected. SAS credentials
+do not accept `allow_http_endpoint` and remain HTTPS-only outside loopback.
 
 For account-key rotation, use Azure Storage's two keys: distribute a
 connection string using the alternate active key through a secret store,

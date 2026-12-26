@@ -21,6 +21,7 @@ class Azure::SDK::Storage::Queues::ConnectionString {
     field $account_name   :param :reader = undef;
     field $account_key    :param         = undef;
     field $shared_access_signature :param = undef;
+    field $allow_http_endpoint :param :reader = undef;
 
     field $endpoint_path :reader = undef;
     field $credential            = undef;
@@ -28,6 +29,8 @@ class Azure::SDK::Storage::Queues::ConnectionString {
     ADJUST {
         croak 'AccountKey cannot be combined with SharedAccessSignature'
             if defined $account_key && defined $shared_access_signature;
+        croak 'allow_http_endpoint is only supported for Shared Key connection strings'
+            if defined $shared_access_signature && defined $allow_http_endpoint;
         croak 'Azure::SDK::Storage::Queues::ConnectionString requires an account_key or SharedAccessSignature'
             unless defined $account_key || defined $shared_access_signature;
         croak 'Azure::SDK::Storage::Queues::ConnectionString requires an account_name for Shared Key'
@@ -40,7 +43,12 @@ class Azure::SDK::Storage::Queues::ConnectionString {
             if defined $account_key && !_looks_like_base64($account_key);
 
         ( $queue_endpoint, $endpoint_path )
-            = Azure::SDK::Storage::Queues::Uri->normalize_endpoint($queue_endpoint);
+            = Azure::SDK::Storage::Queues::Uri->normalize_endpoint(
+                $queue_endpoint,
+                ( defined $allow_http_endpoint
+                    ? ( allow_http_endpoint => $allow_http_endpoint )
+                    : () ),
+            );
         $account_key = Azure::SDK::Core::SecretString->new(value => $account_key)
             if defined $account_key;
         if (defined $shared_access_signature) {
@@ -53,7 +61,11 @@ class Azure::SDK::Storage::Queues::ConnectionString {
         }
     }
 
-    sub parse ( $class, $text ) {
+    sub parse ( $class, $text, %options ) {
+        for my $name ( sort keys %options ) {
+            croak "Unknown option '$name' for ${class}->parse"
+                unless $name eq 'allow_http_endpoint';
+        }
         croak 'Azure::SDK::Storage::Queues::ConnectionString->parse requires a connection string'
             unless defined $text && length $text;
         croak 'Connection string exceeds ' . MAX_LENGTH . ' bytes'
@@ -100,6 +112,9 @@ class Azure::SDK::Storage::Queues::ConnectionString {
             account_key    => $fields{accountkey},
             queue_endpoint => $endpoint,
             shared_access_signature => $fields{sharedaccesssignature},
+            ( defined $options{allow_http_endpoint}
+                ? ( allow_http_endpoint => $options{allow_http_endpoint} )
+                : () ),
         );
     }
 
@@ -157,7 +172,10 @@ Azure::SDK::Storage::Queues::ConnectionString - parse Queue Storage connection s
 Parses explicit C<QueueEndpoint> connection strings used by emulators and derives
 standard C<< {account}.queue.{suffix} >> endpoints for Azure. Accepts either
 C<AccountName> with C<AccountKey>, or C<SharedAccessSignature> with
-C<QueueEndpoint> or C<AccountName>. Keys and SAS cannot be combined. Secrets
-are protected and redacted from C<to_string>.
+C<QueueEndpoint> or C<AccountName>. Keys and SAS cannot be combined. Remote
+plaintext C<http://> endpoints (including derived
+C<DefaultEndpointsProtocol=http>) are rejected outside loopback unless a
+matching C<allow_http_endpoint> option is supplied for a Shared Key emulator.
+Secrets are protected and redacted from C<to_string>.
 
 =cut

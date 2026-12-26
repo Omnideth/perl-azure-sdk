@@ -29,7 +29,7 @@ Visual roadmap and decision canvases:
 | 2 | [Resolve Entra architecture and packaging decisions](#2-resolve-entra-architecture-and-packaging-decisions) | 1 | ✅ Done |
 | 3 | [Verify Azure protocol, claims, and host-environment contracts](#3-verify-azure-protocol-claims-and-host-environment-contracts) | 1 | ✅ Done |
 | 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ✅ Done |
-| 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | 🟡 In progress |
+| 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | ✅ Done |
 | 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ✅ Done |
 | 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⬜ Planned |
 | 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⬜ Planned |
@@ -537,23 +537,36 @@ Outcome: Storage Shared Key connection strings reject remote plaintext HTTP
 endpoints while preserving explicit opt-in support for Aspire-managed container
 emulator hostnames.
 
-Status: 🟡 In progress. Independent of Entra work; does not block Steps 6-8.
+Status: ✅ Done. All Step 5 enforcement, endpoint-bound `allow_http_endpoint`
+opt-in, documentation, offline tests (`prove -r -Isrc/lib tests/unit/ tests/tooling/ tests/smoke/`:
+36 files, 340 tests, PASS), and Aspire Azurite suites including dedicated
+non-loopback `test-emulator-*-http-opt-in` resources (`Storage.Blobs.Tests`
+25/25, `Storage.Queues.Tests` 22/22, `Storage.Tables.Tests` 22/22, PASS) are
+complete.
 
 Affected files and components:
+`src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}.pm`,
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/ConnectionString.pm`,
 `src/lib/Azure/SDK/Storage/{Blobs,Queues,Tables}/Uri.pm`,
-Aspire test helpers, and unit tests.
+`apphosts/Storage.{Blobs,Queues,Tables}.AppHost/Program.cs`,
+`tests/integration/storage/{blob,queue,table}-http-opt-in.t`,
+`tests/aspire/Storage.{Blobs,Queues,Tables}.Tests/*StorageTests.cs`,
+`docs/guides/current-auth-options.md`,
+`tests/unit/storage-{blobs,queues,tables}-protocol.t`, and
+`tests/tooling/storage-live-visual-check.t`.
 
 - [x] Protect Storage account keys with `SecretString` and re-sign every retry.
 - [x] Document two-key rotation workflow and keep Shared Key Lite out of v1.
 - [x] Pass initial-release live Shared Key regression gates for Storage and App
   Configuration (confirmed 2026-11-06).
-- [ ] Design and add an explicit, endpoint-bound emulator HTTP opt-in so
-  non-loopback container hostnames used by Aspire emulators continue working.
-- [ ] Reject remote plaintext `http://` and `DefaultEndpointsProtocol=http` in
+- [x] Design and add an explicit, endpoint-bound emulator HTTP opt-in so
+  non-loopback container hostnames used by Aspire emulators continue working
+  (`allow_http_endpoint` on `Uri`, `ConnectionString`, and `Blobs`/`Queues`/`Tables`
+  constructors).
+- [x] Reject remote plaintext `http://` and `DefaultEndpointsProtocol=http` in
   Blob, Queue, and Table Shared Key parsers when the explicit emulator opt-in is
   absent.
-- [ ] Update emulator tests and `current-auth-options.md` to reflect enforced
+- [x] Update emulator tests and `current-auth-options.md` to reflect enforced
   HTTPS defaults.
 
 Constraints: must not break Aspire container-networked Azurite runs; must never
@@ -1030,6 +1043,7 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2026-12-26 14:15:00 -06:00` | Completed Step 5 (`✅ Done`, 6/6): enforced HTTPS by default outside loopback (`localhost`, `127.0.0.1`, `[::1]`) in Blob, Queue, and Table `Uri` and `ConnectionString` parsers (rejecting remote `http://` and derived `DefaultEndpointsProtocol=http`); added explicit endpoint-bound `allow_http_endpoint` opt-in across `Uri`, `ConnectionString`, and `Blobs`/`Queues`/`Tables` Shared Key constructors (rejected on SAS); added dedicated `test-emulator-{blob,queue,table}-http-opt-in` Aspire integration resources and xUnit tests proving real non-loopback `azurite.localhost` HTTP round-trips; documented loopback and non-Aspire container-network usage in `current-auth-options.md` and POD; verified full offline Perl suite (`36 files, 340 tests, PASS`) and all three Aspire Azurite suites (`Storage.Blobs.Tests` 25/25, `Storage.Queues.Tests` 22/22, `Storage.Tables.Tests` 22/22, PASS). |
 | `2026-12-24 11:50:00 -06:00` | Completed Step 6 (`✅ Done`, 6/6) and unblocked Steps 7 and 8: implemented Core `AccessToken`, `TokenRequestContext`, `TokenCredential`, and `Policy::BearerToken` (remote HTTPS enforcement, Bearer-only check, `401 WWW-Authenticate` CAE claims & optional multi-tenant single-retry); implemented Identity `AuthenticationFailedError`, `CredentialUnavailableError`, fork-safe `TokenCache`, `OAuthClient` (sovereign allowlist, CAE `xms_cc` merge, RFC 6749 error normalization, internal transient retry, secret redaction), `ClientSecretCredential`, `WorkloadIdentityCredential` (K8s symlink tolerance, 64 KiB cap, 5-min TTL), and `EnvironmentCredential` (Gate 2.4 fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`); verified full unit suite (`30 files, 260 tests, PASS`). |
 | `2026-12-24 10:42:00 -06:00` | Completed Step 4 (`✅ Done`, 6/6) and unblocked Step 6: set `max_redirect => 0` and added `no_proxy => 1` in `Core::Transport::Default`; added per-try `Storage::DateHeader` wired into Blob, Queue, and Table for non-SharedKey requests; enforced Gate 2.6 strict `ClientOptions->credential` rejection across all 4 service clients and `TokenCredential` rejection in `ClientOptions`; added standalone `Core::AuthenticationError` (no raw `body` field) and terminal check in `Core::Policy::Retry`; updated `MANIFEST`; verified full unit suite (`28 files, 248 tests, PASS`). |
 | `2026-12-24 09:45:00 -06:00` | Merged verified Step 3 contracts (`✅ Done`), 8 synthetic wire fixtures (`tests/fixtures/identity/*.json`), Aspire Entra AppHost blueprint & cost estimates/guardrails, verified `Net::SSLeay` symbol inspection finding (`EVP_DigestSign*`/`RSA_sign` absent; Phase 2 pairs `Net::SSLeay` with `CryptX` or `Crypt::OpenSSL::RSA`), Blob/Queue/Table User-Delegation SAS eligibility on `2025-11-05`, and Step 4 items 1–2 (`StaticToken` HTTPS + `AppConfiguration::Uri` scheme/TLS fixes + unit tests, `🟡 In progress` 2/6) from Copilot App worktree while retaining THIS branch's locked Gate 2.7 Option A (standalone `Core::AuthenticationError` with no `body` field + 2-tier public exceptions + Step 4 `Retry.pm` terminal guard). |

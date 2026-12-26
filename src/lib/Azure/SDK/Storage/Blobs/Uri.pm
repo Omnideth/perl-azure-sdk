@@ -10,7 +10,8 @@ class Azure::SDK::Storage::Blobs::Uri {
     use constant MAX_BLOB_NAME_LENGTH   => 1024;
     use constant MAX_BLOB_NAME_SEGMENTS => 254;
 
-    field $endpoint      :param :reader = undef;
+    field $endpoint            :param :reader = undef;
+    field $allow_http_endpoint :param :reader = undef;
 
     # Derived, never accepted: a caller-supplied path could sign one resource
     # while the request line asked for another.
@@ -20,17 +21,28 @@ class Azure::SDK::Storage::Blobs::Uri {
         croak 'Azure::SDK::Storage::Blobs::Uri requires an endpoint'
             unless defined $endpoint && length $endpoint;
 
-        ( $endpoint, $endpoint_path ) = _normalize_endpoint($endpoint);
+        ( $endpoint, $endpoint_path )
+            = _normalize_endpoint( $endpoint, $allow_http_endpoint );
     }
 
     sub from_connection_string ( $class, $connection ) {
-        return $class->new( endpoint => $connection->blob_endpoint );
+        my $allow_http = $connection->can('allow_http_endpoint')
+            ? $connection->allow_http_endpoint
+            : undef;
+        return $class->new(
+            endpoint => $connection->blob_endpoint,
+            ( defined $allow_http ? ( allow_http_endpoint => $allow_http ) : () ),
+        );
     }
 
     # Shared with ConnectionString so direct construction, the documented
     # configuration-independent path, is not the one that skips validation.
-    sub normalize_endpoint ( $class, $value ) {
-        return _normalize_endpoint($value);
+    sub normalize_endpoint ( $class, $value, %options ) {
+        for my $name ( sort keys %options ) {
+            croak "Unknown option '$name' for ${class}->normalize_endpoint"
+                unless $name eq 'allow_http_endpoint';
+        }
+        return _normalize_endpoint( $value, $options{allow_http_endpoint} );
     }
 
     # Shared with Serializer so Encoded="true" blob names decode by these rules
@@ -157,7 +169,7 @@ class Azure::SDK::Storage::Blobs::Uri {
     # query or fragment would precede the container and blob segments, userinfo
     # would leak credentials into the target, and a relative segment would let
     # the signed and resolved paths diverge (CWE-88, CWE-22).
-    sub _normalize_endpoint ($value) {
+    sub _normalize_endpoint ( $value, $allow_http_endpoint = undef ) {
         croak 'Blob endpoint is required'
             unless defined $value && length $value;
 
@@ -184,10 +196,55 @@ class Azure::SDK::Storage::Blobs::Uri {
         croak 'Blob endpoint path must not contain relative segments'
             if $path =~ m{(?:\A|/)\.\.?(?:/|\z)};
 
+        my ($allowed_uri, $allowed_path);
+        if ( defined $allow_http_endpoint ) {
+            ( $allowed_uri, $allowed_path )
+                = _parse_allowed_http_endpoint($allow_http_endpoint);
+        }
+
+        if ( $uri->scheme eq 'http' && !_is_loopback_host( $uri->host ) ) {
+            croak 'Blob endpoint must use HTTPS outside loopback '
+                . '(pass allow_http_endpoint for a non-loopback HTTP emulator)'
+                unless defined $allowed_uri;
+            my $matches = lc( $uri->host ) eq lc( $allowed_uri->host )
+                && $uri->port == $allowed_uri->port
+                && $path eq $allowed_path;
+            croak 'Blob endpoint must use HTTPS outside loopback unless it matches allow_http_endpoint'
+                unless $matches;
+        }
+
         # authority keeps the port exactly as configured; host_port would append
         # the scheme default port and change the endpoint the caller supplied.
         my $authority = $uri->scheme . '://' . $uri->authority;
         return ( $authority . $path, $path );
+    }
+
+    sub _is_loopback_host ($host) {
+        return defined $host
+            && $host =~ /\A(?:localhost|127\.0\.0\.1|\[?::1\]?)\z/i;
+    }
+
+    sub _parse_allowed_http_endpoint ($value) {
+        croak 'allow_http_endpoint must be an absolute http URI with a host '
+            . 'and no userinfo, query, fragment, or relative segments'
+            unless defined $value && !ref $value && length $value;
+
+        my $uri = URI->new($value);
+        croak 'allow_http_endpoint must be an absolute http URI with a host '
+            . 'and no userinfo, query, fragment, or relative segments'
+            unless defined $uri->scheme && $uri->scheme eq 'http'
+            && defined $uri->host && length $uri->host
+            && !defined $uri->userinfo
+            && !defined $uri->query
+            && !defined $uri->fragment;
+
+        my $path = $uri->path // '';
+        $path =~ s{/+\z}{};
+        croak 'allow_http_endpoint must be an absolute http URI with a host '
+            . 'and no userinfo, query, fragment, or relative segments'
+            if $path =~ m{(?:\A|/)\.\.?(?:/|\z)};
+
+        return ( $uri, $path );
     }
 
     sub _parse_query ($query_string) {
