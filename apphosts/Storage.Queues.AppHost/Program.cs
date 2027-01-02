@@ -98,16 +98,6 @@ public partial class Program
                     .WithReference(queues)
                     .WaitFor(queues)
                     .WithExplicitStart();
-
-                builder.AddPerlScript(
-                    "test-emulator-queue-http-opt-in",
-                    "../../tests/integration/storage",
-                    "queue-http-opt-in.t")
-                    .WithReference(queues)
-                    .WaitFor(queues)
-                    .WithExplicitStart()
-                    .WithEnvironment("AZURE_SDK_TEST_MODE", target)
-                    .WithEnvironment(IntegrationTestMarker, "1");
             }
 
             if (target == "live")

@@ -33,8 +33,8 @@ function parseOverviewTable(markdown) {
     if (!/^\d+(?:\.\d+)?$/.test(cells[0])) continue;
 
     const stepNum = Number(cells[0]);
-    const linkMatch = cells[1].match(/^\[([^\]]+)\]\(#([^)]+)\)$/);
-    const name = linkMatch ? linkMatch[1] : stripInlineMarkdown(cells[1]);
+    const linkMatch = cells[1].match(/^\[([\s\S]+)\]\(#([^)]+)\)$/);
+    const name = stripInlineMarkdown(linkMatch ? linkMatch[1] : cells[1]);
     const anchor = linkMatch ? linkMatch[2] : `${stepNum}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     const blockerText = stripInlineMarkdown(cells[2]);
     const statusLabel = cells[3];
@@ -159,8 +159,12 @@ export const ROADMAP_EDGES = [
   { from: 4, to: 10, kind: 'partial', label: 'Live gates' },
   { from: 5, to: 6.5, kind: 'hard', label: 'HTTP opt-in tests' },
   { from: 6, to: 6.5, kind: 'partial', label: 'Before Entra suites' },
-  { from: 6.5, to: 7, kind: 'partial', label: 'xUnit Theory pattern' },
-  { from: 6.5, to: 8, kind: 'partial', label: 'xUnit Theory pattern' },
+  { from: 6.5, to: 6.6, kind: 'hard', label: 'Per-behavior pattern' },
+  { from: 6.5, to: 6.7, kind: 'hard', label: 'Per-behavior pattern' },
+  { from: 6.5, to: 6.8, kind: 'hard', label: 'Per-behavior pattern' },
+  { from: 6.5, to: 6.9, kind: 'hard', label: 'Per-behavior pattern' },
+  { from: 6.9, to: 7, kind: 'partial', label: 'xUnit Theory pattern' },
+  { from: 6.9, to: 8, kind: 'partial', label: 'xUnit Theory pattern' },
   { from: 5, to: 10, kind: 'partial', label: 'Live gates' },
   { from: 6, to: 10, kind: 'partial', label: 'Live Entra' },
   { from: 7, to: 10, kind: 'partial', label: 'Live MI/CLI' },
@@ -168,19 +172,23 @@ export const ROADMAP_EDGES = [
   { from: 9, to: 10, kind: 'partial', label: 'Live SAS issuance' },
 ];
 
-// Spatial DAG coordinates (SVG viewBox 1280 x 560).
+// Spatial DAG coordinates (SVG viewBox 1480 x 715).
 export const STEP_LAYOUT = {
-  1:   { x: 40,   y: 220, col: 0, track: 'Foundation' },
-  2:   { x: 250,  y: 55,  col: 1, track: 'Entra Decisions' },
-  3:   { x: 250,  y: 220, col: 1, track: 'Protocol Research' },
-  5:   { x: 250,  y: 415, col: 1, track: 'Shared Key Track' },
-  4:   { x: 465,  y: 135, col: 2, track: 'Core Prerequisites' },
-  6:   { x: 675,  y: 135, col: 3, track: 'Identity Core' },
-  6.5: { x: 675,  y: 335, col: 3, track: 'xUnit Surface' },
-  7:   { x: 885,  y: 45,  col: 4, track: 'Credential Chain' },
-  8:   { x: 885,  y: 205, col: 4, track: 'Client Retrofit' },
-  9:   { x: 885,  y: 375, col: 4, track: 'SAS Issuance' },
-  10:  { x: 1090, y: 205, col: 5, track: 'Live Validation' },
+  1:   { x: 30,   y: 220, col: 0, track: 'Foundation' },
+  2:   { x: 235,  y: 40,  col: 1, track: 'Entra Decisions' },
+  3:   { x: 235,  y: 210, col: 1, track: 'Protocol Research' },
+  5:   { x: 235,  y: 400, col: 1, track: 'Shared Key Track' },
+  4:   { x: 440,  y: 120, col: 2, track: 'Core Prerequisites' },
+  6:   { x: 645,  y: 120, col: 3, track: 'Identity Core' },
+  6.5: { x: 645,  y: 400, col: 3, track: 'HTTP Opt-In Split' },
+  6.6: { x: 855,  y: 265, col: 4, track: 'Blob Audit' },
+  6.7: { x: 855,  y: 375, col: 4, track: 'Queue Audit' },
+  6.8: { x: 855,  y: 485, col: 4, track: 'Table Audit' },
+  6.9: { x: 855,  y: 595, col: 4, track: 'Config & Wiring' },
+  7:   { x: 1065, y: 40,  col: 5, track: 'Credential Chain' },
+  8:   { x: 1065, y: 160, col: 5, track: 'Client Retrofit' },
+  9:   { x: 1065, y: 280, col: 5, track: 'SAS Issuance' },
+  10:  { x: 1275, y: 160, col: 6, track: 'Live Validation' },
 };
 
 export async function parseRoadmapFile(roadmapPath) {

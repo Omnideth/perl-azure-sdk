@@ -698,7 +698,7 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
       <button type="button" class="tab" role="tab" id="tab-workbench" data-view="workbench" aria-selected="false">⚖ Open Proposals (Step 2)</button>
     </div>
     <div class="filter-pills" id="map-filters" aria-label="Filter steps">
-      <button type="button" class="pill active" data-filter="all">All 10</button>
+      <button type="button" class="pill active" id="pill-all-steps" data-filter="all">All ${roadmap.totals.stepsTotal}</button>
       <button type="button" class="pill" data-filter="in-progress">🟡 Active</button>
       <button type="button" class="pill" data-filter="done">✅ Done</button>
       <button type="button" class="pill" data-filter="planned">⬜ Planned</button>
@@ -722,7 +722,7 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
           <span>Click any step node to inspect blockers, tasks &amp; decision diagrams</span>
         </div>
         <div class="svg-scroll">
-          <svg id="roadmap-svg" viewBox="0 0 1280 540" role="img" aria-label="Authentication roadmap dependency graph"></svg>
+          <svg id="roadmap-svg" viewBox="0 0 1480 715" role="img" aria-label="Authentication roadmap dependency graph"></svg>
         </div>
       </div>
 
@@ -1048,11 +1048,20 @@ export function renderCanvasHtml({ roadmap, decisions, uiState, mode = 'extensio
       \`;
     }
 
+    const allPill = document.getElementById('pill-all-steps');
+    if (allPill) allPill.textContent = \`All \${state.roadmap.steps.length}\`;
+
+    const nextHereStep = (
+      state.roadmap.steps.find((s) => s.status === 'in-progress' && s.id !== 10)
+      || state.roadmap.steps.find((s) => s.status === 'planned' && s.upstream.filter((u) => u.kind === 'hard').every((u) => stepMap.get(u.step)?.status === 'done'))
+      || state.roadmap.steps.find((s) => s.status !== 'done')
+    )?.id;
+
     let nodesSvg = '';
     for (const step of state.roadmap.steps) {
       const { x, y } = step.layout;
       const isSelected = step.id === state.selectedStep;
-      const isHere = step.id === 7;
+      const isHere = step.id === nextHereStep;
       const matches = stepMatchesFilter(step);
       const dimmed = !matches;
       const decs = state.decisions.filter((d) => d.step === step.id);

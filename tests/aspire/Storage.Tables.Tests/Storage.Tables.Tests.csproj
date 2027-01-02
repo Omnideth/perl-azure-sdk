@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\PerlAzureSdk.AspireTesting\PerlAzureSdk.AspireTesting.csproj" />
     <ProjectReference Include="..\..\..\apphosts\Storage.Tables.AppHost\Storage.Tables.AppHost.csproj" />
+    <ProjectReference Include="..\..\..\apphosts\Storage.Tables.HttpOptIn.AppHost\Storage.Tables.HttpOptIn.AppHost.csproj" />
   </ItemGroup>
 
 </Project>

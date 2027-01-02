@@ -75,6 +75,15 @@ public class PerlResourceTestFixture<TEntryPoint> : IAsyncLifetime
         }
     }
 
+    private static readonly HashSet<string> SensitiveConnectionStringKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "AccountKey",
+        "SharedAccessKey",
+        "SharedAccessSignature",
+        "Secret",
+        "Password",
+    };
+
     /// <summary>
     /// Starts one explicit Perl resource and requires a finished state with exit code zero.
     /// </summary>
@@ -84,6 +93,119 @@ public class PerlResourceTestFixture<TEntryPoint> : IAsyncLifetime
     public async Task<string> RunResourceAsync(
         string resourceName,
         CancellationToken cancellationToken = default)
+    {
+        var (terminalState, exitCode, output) = await ExecuteResourceAsync(resourceName, cancellationToken);
+
+        if (!string.Equals(terminalState, KnownResourceStates.Finished, StringComparison.OrdinalIgnoreCase)
+            || exitCode is not 0)
+        {
+            throw CreateFailure(
+                resourceName,
+                terminalState,
+                exitCode,
+                output,
+                $"Perl resource '{resourceName}' ended in state '{terminalState ?? "<unknown>"}' "
+                    + $"with exit code {exitCode?.ToString() ?? "<none>"}.");
+        }
+
+        return output;
+    }
+
+    /// <summary>
+    /// Starts one explicit Perl resource and requires it to finish with a non-zero exit code.
+    /// </summary>
+    /// <param name="resourceName">Aspire resource name.</param>
+    /// <param name="cancellationToken">External test cancellation token.</param>
+    /// <returns>The terminal execution result containing the non-zero exit code and redacted output.</returns>
+    public async Task<PerlResourceExecutionResult> RunResourceExpectingFailureAsync(
+        string resourceName,
+        CancellationToken cancellationToken = default)
+    {
+        var (terminalState, exitCode, output) = await ExecuteResourceAsync(resourceName, cancellationToken);
+
+        if (!string.Equals(terminalState, KnownResourceStates.Finished, StringComparison.OrdinalIgnoreCase)
+            || exitCode is null)
+        {
+            throw CreateFailure(
+                resourceName,
+                terminalState,
+                exitCode,
+                output,
+                $"Expected Perl resource '{resourceName}' to fail cleanly, but it ended in state "
+                    + $"'{terminalState ?? "<unknown>"}' with exit code {exitCode?.ToString() ?? "<none>"}.");
+        }
+
+        if (exitCode.Value == 0)
+        {
+            throw CreateFailure(
+                resourceName,
+                terminalState,
+                exitCode,
+                output,
+                $"Expected Perl resource '{resourceName}' to fail, but it finished with exit code 0.");
+        }
+
+        return new PerlResourceExecutionResult(resourceName, terminalState!, exitCode.Value, output);
+    }
+
+    /// <summary>
+    /// Verifies that raw secret values from an Aspire connection-string resource do not appear in output.
+    /// </summary>
+    /// <param name="connectionResourceName">Aspire resource name that supplies the connection string.</param>
+    /// <param name="output">Captured resource output to inspect.</param>
+    /// <param name="cancellationToken">External test cancellation token.</param>
+    public async Task AssertNoSecretLeakAsync(
+        string connectionResourceName,
+        string output,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionResourceName);
+        ArgumentNullException.ThrowIfNull(output);
+
+        var application = _application
+            ?? throw new InvalidOperationException("The Aspire test fixture has not been initialized.");
+
+        var connectionString = await application.GetConnectionStringAsync(
+            connectionResourceName,
+            cancellationToken);
+        if (string.IsNullOrEmpty(connectionString))
+        {
+            throw new InvalidOperationException(
+                $"Aspire resource '{connectionResourceName}' did not supply a connection string.");
+        }
+
+        if (output.Contains(connectionString, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Resource output leaked the full connection string from resource '{connectionResourceName}'.");
+        }
+
+        foreach (var part in connectionString.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var separator = part.IndexOf('=');
+            if (separator <= 0 || separator == part.Length - 1)
+            {
+                continue;
+            }
+
+            var key = part[..separator].Trim();
+            var value = part[(separator + 1)..].Trim();
+            if (!SensitiveConnectionStringKeys.Contains(key) || value.Length == 0)
+            {
+                continue;
+            }
+
+            if (output.Contains(value, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Resource output leaked secret '{key}' from connection resource '{connectionResourceName}'.");
+            }
+        }
+    }
+
+    private async Task<(string? TerminalState, int? ExitCode, string Output)> ExecuteResourceAsync(
+        string resourceName,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceName);
         var application = _application
@@ -149,19 +271,7 @@ public class PerlResourceTestFixture<TEntryPoint> : IAsyncLifetime
             var exitCode = terminalEvent.Snapshot.ExitCode;
             var output = GetResourceOutput(resourceName, logPosition);
 
-            if (!string.Equals(terminalState, KnownResourceStates.Finished, StringComparison.OrdinalIgnoreCase)
-                || exitCode is not 0)
-            {
-                throw CreateFailure(
-                    resourceName,
-                    terminalState,
-                    exitCode,
-                    output,
-                    $"Perl resource '{resourceName}' ended in state '{terminalState ?? "<unknown>"}' "
-                        + $"with exit code {exitCode?.ToString() ?? "<none>"}.");
-            }
-
-            return output;
+            return (terminalState, exitCode, output);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

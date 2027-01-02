@@ -31,7 +31,11 @@ Visual roadmap and decision canvases:
 | 4 | [Fix Core transport, TLS, header, and error prerequisites](#4-fix-core-transport-tls-header-and-error-prerequisites) | 2, 3 | ✅ Done |
 | 5 | [Harden Shared Key remote-HTTP enforcement](#5-harden-shared-key-remote-http-enforcement) | 1 | ✅ Done |
 | 6 | [Build Core bearer policy and token credential foundation](#6-build-core-bearer-policy-and-token-credential-foundation) | 2, 3, 4 | ✅ Done |
-| 6.5 | [Surface explicit per-case xUnit `[Theory]` results for Aspire integration tests](#65-surface-explicit-per-case-xunit-theory-results-for-aspire-integration-tests) | 5 | ⬜ Planned |
+| 6.5 | [Refactor Step 5 HTTP opt-in integration tests into dedicated AppHosts and per-behavior xUnit `[Theory]` suites](#65-refactor-step-5-http-opt-in-integration-tests-into-dedicated-apphosts-and-per-behavior-xunit-theory-suites) | 5 | ✅ Done |
+| 6.6 | [Audit and split Blob Storage integration suites into dedicated AppHosts and per-behavior scripts](#66-audit-and-split-blob-storage-integration-suites-into-dedicated-apphosts-and-per-behavior-scripts) | 6.5 | ⬜ Planned |
+| 6.7 | [Audit and split Queue Storage integration suites into dedicated AppHosts and per-behavior scripts](#67-audit-and-split-queue-storage-integration-suites-into-dedicated-apphosts-and-per-behavior-scripts) | 6.5 | ⬜ Planned |
+| 6.8 | [Audit and split Table Storage integration suites into dedicated AppHosts and per-behavior scripts](#68-audit-and-split-table-storage-integration-suites-into-dedicated-apphosts-and-per-behavior-scripts) | 6.5 | ⬜ Planned |
+| 6.9 | [Audit and split App Configuration and connection-wiring integration suites and finalize testing guide](#69-audit-and-split-app-configuration-and-connection-wiring-integration-suites-and-finalize-testing-guide) | 6.5 | ⬜ Planned |
 | 7 | [Implement hosted, federated, and CLI credential chain](#7-implement-hosted-federated-and-cli-credential-chain) | 3, 6 | ⬜ Planned |
 | 8 | [Retrofit existing clients for Entra authentication](#8-retrofit-existing-clients-for-entra-authentication) | 4, 6; 7 for `DefaultCredential` | ⬜ Planned |
 | 9 | [Build Storage SAS issuance and user-delegation SAS](#9-build-storage-sas-issuance-and-user-delegation-sas) | 1 for account/service SAS; 6 and 8 for user-delegation SAS | ⬜ Planned |
@@ -668,58 +672,246 @@ Gate: met. All foundation unit tests pass offline with zero secret leakage
 
 [Back to roadmap overview](#roadmap-overview)
 
-## 6.5. Surface Explicit Per-Case xUnit `[Theory]` Results For Aspire Integration Tests
+## 6.5. Refactor Step 5 HTTP Opt-In Integration Tests Into Dedicated AppHosts And Per-Behavior xUnit `[Theory]` Suites
 
-Outcome: xUnit Aspire test suites explicitly declare and assert individual
-success and failure scenarios (via `[Theory]` / `[InlineData]` or parameterized
-Perl scenario execution) so Test Explorer and CI report the exact passing or
-failing case directly instead of hiding multiple TAP assertions behind one
-opaque `[Fact]`.
+Outcome: each Step 5 non-loopback HTTP opt-in behavior across Blobs, Queues,
+and Tables lives in its own single-purpose `.pl` script (completely decoupled
+from `prove` `.t` unit tests), registered as an explicit `AddPerlScript`
+resource in a dedicated feature AppHost (`Storage.{Blobs,Queues,Tables}.HttpOptIn.AppHost`),
+and driven by explicit xUnit `[Theory]`/`[Fact]` assertions that verify
+non-zero failure exits, expected error messages, secret redaction, and matching
+Azurite wire round-trips.
 
-Status: ⬜ Planned (Step 5 complete; ready to begin before Step 7).
+Status: ✅ Done (5/5; verified across `PerlAzureSdk.AspireTesting.Tests` 6/6,
+`Storage.Blobs.Tests` 34/34, `Storage.Queues.Tests` 31/31,
+`Storage.Tables.Tests` 31/31, and Perl offline suites 36/36 / 340 tests).
 
 Affected files and components:
 `tests/aspire/PerlAzureSdk.AspireTesting/`,
-`tests/aspire/Storage.{Blobs,Queues,Tables}.Tests/*StorageTests.cs`,
-`tests/integration/storage/{blob,queue,table}-http-opt-in.t` (and any shared
-scenario runner/harness), and `docs/guides/testing.md`.
+`tests/aspire/PerlAzureSdk.AspireTesting.Tests/`,
+`apphosts/PerlAzureSdk.AppHost.Commands/`,
+`apphosts/Storage.{Blobs,Queues,Tables}.HttpOptIn.AppHost/`,
+`apphosts/Storage.{Blobs,Queues,Tables}.AppHost/Program.cs`,
+`tests/integration/storage/http-opt-in/`,
+`tests/aspire/Storage.{Blobs,Queues,Tables}.Tests/`, and
+`docs/guides/testing.md`.
 
-- [ ] Design how xUnit passes a scenario selector / expectation (expected
-  success vs expected failure + expected error pattern) to an Aspire-managed
-  Perl test resource (or parses structured per-case results) without leaking
-  secrets or incurring unnecessary AppHost restarts.
-- [ ] Refactor the Step 5 non-loopback HTTP opt-in integration tests across
-  Blobs, Queues, and Tables into explicit xUnit `[Theory]` tests with
-  `[InlineData]` rows covering each failure case (derived
-  `DefaultEndpointsProtocol=http`, unopted non-loopback HTTP, path/port/host
-  mismatch, malformed opt-in, SAS opt-in rejection) and the matching-endpoint
-  wire round-trip success case.
-- [ ] Verify failure diagnostics: intentionally breaking one `[InlineData]`
-  case surfaces that exact case name, expected outcome, and actual error in
-  xUnit output without needing to manually parse a monolithic TAP stream.
-- [ ] Document the `[Theory]` pattern in `docs/guides/testing.md` so upcoming
-  Step 7/8 Entra Aspire integration tests adopt the same explicit reporting
-  convention from day one.
+- [x] Extend `PerlResourceTestFixture` with explicit failure-assertion support
+  (`RunResourceExpectingFailureAsync` returning `PerlResourceExecutionResult`)
+  and `AssertNoSecretLeakAsync` (verifying Aspire connection-string secrets
+  never appear in resource output), covered by `PerlAzureSdk.AspireTesting.Tests`.
+- [x] Replace monolithic `tests/integration/storage/{blob,queue,table}-http-opt-in.t`
+  with thin `HttpOptInTestSupport.pm` (reading Aspire-injected
+  `TEST_STORAGE_CONNECTION_STRING` and `TEST_ALLOW_HTTP_ENDPOINT` with zero
+  loopback IPs or socket relays in Perl) and 2 `.pl` scripts per service
+  (6 scripts total: 1 parameterized raw-failure script
+  `reject-invalid-configuration.pl` taking the unexpected-success message via
+  Aspire `.WithArgs(...)` across all 9 `[InlineData]` rejection resources,
+  plus 1 matching-endpoint Azurite round-trip script
+  `allow-matching-endpoint-round-trip.pl`).
+- [x] Create dedicated `Storage.{Blobs,Queues,Tables}.HttpOptIn.AppHost`
+  projects backed by `StorageHttpOptInConfiguration` and `StorageHttpOptInRelay`
+  in `PerlAzureSdk.AppHost.Commands` (owning per-case connection-string
+  rewriting and the local-only `127.0.0.2` TCP relay / `azurite.localhost`
+  fallback inside Aspire), registering each `.pl` script as an explicit
+  `AddPerlScript` resource and removing the old monolithic resources from the
+  primary service AppHosts so primary AppHosts stay unbloated.
+- [x] Add `{Blob,Queue,Table}HttpOptInTests` using xUnit `[Theory]` /
+  `[InlineData]` for all 9 rejection cases and `[Fact]` for the matching
+  Azurite wire round-trip, and verify negative diagnostic attribution by
+  breaking one row and confirming exact per-case failure reporting.
+- [x] Document the dedicated feature AppHost, pure `.pl` (separate from
+  `prove`) script boundary, and `[Theory]` failure-assertion convention in
+  `docs/guides/testing.md`.
 
-Constraints: must preserve redaction of `AccountKey`, SAS tokens, and future
-bearer tokens in xUnit output and bounded log collectors; must keep Aspire
-suite execution fast by reusing the running AppHost fixture across `[Theory]`
-cases rather than restarting Azurite per row.
+Constraints: must keep `prove` unit/tooling/smoke `.t` tests strictly separate
+from Aspire/xUnit `.pl` scripts (no dual-mode compromises that weaken either
+layer); must preserve `AccountKey`, SAS, and future bearer-token redaction in
+bounded log collectors and xUnit assertions; must reuse the running Azurite
+fixture across all `[Theory]` rows in a test class.
 
-Alternatives: keeping monolithic Perl `.t` scripts behind a single `[Fact]`
-minimizes C# glue code, but hides which specific negative or positive case
-failed until a developer inspects raw TAP logs; introducing a parameterized
-`[Theory]` harness gives immediate case-level visibility in VS Code Test
-Explorer and CI TRX reports.
+### Alternatives And Decisions (Steps 6.5–6.9)
 
-Focused validation: `dotnet test` across `Storage.Blobs.Tests`,
-`Storage.Queues.Tests`, and `Storage.Tables.Tests` showing individual passing
-`[Theory]` rows for every failure and success scenario, plus a verified
-negative check confirming a broken case fails with clear per-case attribution.
+| Topic | Preferred approach | Alternative | Tradeoff or rejection reason |
+| --- | --- | --- | --- |
+| AppHost topology | Dedicated feature AppHosts (e.g., `Storage.{Blobs,Queues,Tables}.HttpOptIn.AppHost`) with explicit `AddPerlScript` per behavior | Packing 30–100+ test scripts into one primary service AppHost, or bypassing `AddPerlScript` with custom process spawning in xUnit | Mirrors official Azure SDK per-feature test fixtures (.NET `*Tests` classes, Python `test_*.py`, JS `*.spec.ts`, Java `*Tests.java`, Go `*_test.go`, Rust `tests/*.rs`), keeps Aspire Dashboard scannable, and preserves native `WithReference`/`WaitFor`/log collection |
+| Integration script format | Pure single-behavior `.pl` scripts (negative scripts let the SDK `die`; positive scripts exit 0) | Dual-use TAP `.t` files runnable under `prove` with `plan skip_all` and `eval { ... }; like($@, ...)` | Mixing `prove` and xUnit weakens both layers and hides failures behind exit-0 TAP wrappers; separate unit (`prove`) vs Aspire/xUnit (`.pl`) matches official SDK assertions (`Should.Throw`, `pytest.raises`, `assertThrows`) |
+| Script granularity | One `.pl` file per distinct behavior case (zero internal branching) + thin shared setup `.pm` | Parameterized multi-branch `.pl` script selected by CLI/env flag | Eliminates in-script test routing logic so every Aspire resource and xUnit row maps 1:1 to an unmistakable script |
 
-Gate: all three Storage Aspire suites expose explicit per-case `[Theory]`
-success and failure tests, pass cleanly against Azurite, and establish the
-documented pattern for Steps 7–8.
+Focused validation: `prove -r -I src\lib tests\unit\ tests\tooling\ tests\smoke\`
+and `dotnet test` across `PerlAzureSdk.AspireTesting.Tests`,
+`Storage.Blobs.Tests`, `Storage.Queues.Tests`, and `Storage.Tables.Tests`
+showing 9 passing `[Theory]` rejection rows and 1 passing round-trip `[Fact]`
+per service, plus a verified negative check confirming exact per-case failure
+attribution.
+
+Gate: all three Storage HTTP opt-in suites run on dedicated feature AppHosts
+with explicit per-case xUnit `[Theory]`/`[Fact]` results, pass cleanly against
+Azurite, and establish the documented pattern for Steps 6.6–6.9 and 7–8.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 6.6. Audit And Split Blob Storage Integration Suites Into Dedicated AppHosts And Per-Behavior Scripts
+
+Outcome: every Blob Storage integration behavior currently combined inside
+`blob-crud-and-paging.t`, `blob-sas-auth.t`, `emulator-blob-watcher.t`,
+`emulator-blob-manual-reader.t`, and `blob-raw-protocol.pl` is audited and
+split into focused per-behavior `.pl` scripts hosted on dedicated Blob feature
+AppHosts with explicit xUnit `[Theory]`/`[Fact]` reporting.
+
+Status: ⬜ Planned (blocked on Step 6.5 pattern gate).
+
+Affected files and components:
+`apphosts/Storage.Blobs.*.AppHost/`, `apphosts/Storage.Blobs.AppHost/Program.cs`,
+`tests/integration/storage/blobs/`, `tests/integration/workflows/`, and
+`tests/aspire/Storage.Blobs.Tests/`.
+
+- [ ] Audit `blob-crud-and-paging.t` and split container CRUD, idempotent
+  create/delete, upload/download/ETag, UTF-8 nested continuation paging, and
+  conditional `if_match` checks into individual `.pl` scripts on a dedicated
+  AppHost.
+- [ ] Audit `blob-sas-auth.t` and split read-only account SAS input forms,
+  invalid account SAS denials (expired, tampered, wrong-service, not-started,
+  https-only), full account SAS CRUD, service SAS operations/denials, and
+  redaction checks into individual `.pl` scripts and xUnit `[Theory]` rows
+  without collapsing denials into one opaque child exit code.
+- [ ] Audit `emulator-blob-watcher.t`, `emulator-blob-manual-reader.t`, and
+  `blob-raw-protocol.pl` and split multi-step workflow behaviors into explicit
+  per-behavior `.pl` scripts and xUnit tests while keeping live-mode runbook
+  compatibility intact.
+
+Constraints: must preserve keyless child isolation for SAS consumer tests; must
+preserve live-Azure `AzureSdk:Target=live` runbook support; must not leak
+`AccountKey` or SAS tokens in any failure output.
+
+Alternatives: leaving existing Blob `.t` suites monolithic avoids refactoring
+cost, but preserves opaque single-`[Fact]` failures across CRUD, paging, and
+12+ SAS token variants.
+
+Focused validation: `dotnet test tests\aspire\Storage.Blobs.Tests\Storage.Blobs.Tests.csproj`
+with every Blob CRUD, SAS, workflow, and protocol behavior surfaced as an
+explicit passing xUnit case.
+
+Gate: all Blob Storage integration suites use pure per-behavior `.pl` scripts
+on dedicated feature AppHosts and pass cleanly against Azurite.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 6.7. Audit And Split Queue Storage Integration Suites Into Dedicated AppHosts And Per-Behavior Scripts
+
+Outcome: every Queue Storage integration behavior currently combined inside
+`queue-crud-and-messages.t` and `queue-sas-auth.t` is audited and split into
+focused per-behavior `.pl` scripts hosted on dedicated Queue feature AppHosts
+with explicit xUnit `[Theory]`/`[Fact]` reporting.
+
+Status: ⬜ Planned (blocked on Step 6.5 pattern gate).
+
+Affected files and components:
+`apphosts/Storage.Queues.*.AppHost/`, `apphosts/Storage.Queues.AppHost/Program.cs`,
+`tests/integration/storage/queues/`, and `tests/aspire/Storage.Queues.Tests/`.
+
+- [ ] Audit `queue-crud-and-messages.t` and split queue lifecycle, metadata
+  replace/clear, lazy listing with metadata, UTF-8/XML send & peek, receive
+  leasing, message update/delete, and clear-messages into individual `.pl`
+  scripts on a dedicated AppHost.
+- [ ] Audit `queue-sas-auth.t` and split account SAS read-only/denial forms,
+  invalid token denials, full account SAS operations, service SAS operations
+  and list-queues denial, and redaction checks into individual `.pl` scripts
+  and xUnit `[Theory]` rows.
+
+Constraints: must preserve keyless child isolation for SAS consumer tests and
+live-Azure `AzureSdk:Target=live` runbook support; must redact all secrets.
+
+Alternatives: keeping Queue suites monolithic leaves message-lifecycle and
+12+ SAS cases hidden behind two `[Fact]` methods.
+
+Focused validation: `dotnet test tests\aspire\Storage.Queues.Tests\Storage.Queues.Tests.csproj`
+with every Queue lifecycle and SAS behavior surfaced as an explicit xUnit case.
+
+Gate: all Queue Storage integration suites use pure per-behavior `.pl` scripts
+on dedicated feature AppHosts and pass cleanly against Azurite.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 6.8. Audit And Split Table Storage Integration Suites Into Dedicated AppHosts And Per-Behavior Scripts
+
+Outcome: every Table Storage integration behavior currently combined inside
+`table-crud-and-txns.t` and `table-sas-auth.t` is audited and split into
+focused per-behavior `.pl` scripts hosted on dedicated Table feature AppHosts
+with explicit xUnit `[Theory]`/`[Fact]` reporting.
+
+Status: ⬜ Planned (blocked on Step 6.5 pattern gate).
+
+Affected files and components:
+`apphosts/Storage.Tables.*.AppHost/`, `apphosts/Storage.Tables.AppHost/Program.cs`,
+`tests/integration/storage/tables/`, and `tests/aspire/Storage.Tables.Tests/`.
+
+- [ ] Audit `table-crud-and-txns.t` and split table CRUD/idempotency, table
+  paging, typed entity round-trip, replace/ETag & 412 stale-ETag rejection,
+  merge, filtered entity paging, atomic transaction commit, failed transaction
+  rollback (`TransactionError`), and conditional/unconditional/idempotent
+  deletes into individual `.pl` scripts on a dedicated AppHost.
+- [ ] Audit `table-sas-auth.t` and split account SAS read-only/denial forms,
+  invalid token denials, full account SAS operations, service SAS operations
+  and list-tables denial, and redaction checks into individual `.pl` scripts
+  and xUnit `[Theory]` rows.
+
+Constraints: must preserve keyless child isolation for SAS consumer tests,
+Azurite vs live `$batch` differences, and secret redaction.
+
+Alternatives: keeping Table suites monolithic hides Edm type, ETag conflict,
+transaction rollback, and SAS failures behind two `[Fact]` methods.
+
+Focused validation: `dotnet test tests\aspire\Storage.Tables.Tests\Storage.Tables.Tests.csproj`
+with every Table CRUD, transaction, and SAS behavior surfaced as an explicit
+xUnit case.
+
+Gate: all Table Storage integration suites use pure per-behavior `.pl` scripts
+on dedicated feature AppHosts and pass cleanly against Azurite.
+
+[Back to roadmap overview](#roadmap-overview)
+
+## 6.9. Audit And Split App Configuration And Connection-Wiring Integration Suites And Finalize Testing Guide
+
+Outcome: App Configuration CRUD/paging/conditional checks and all four
+services' AppHost connection-wiring contracts are audited and split into pure
+per-behavior `.pl` scripts with explicit xUnit reporting, and no dual-use `.t`
+files remain under `tests/integration/`.
+
+Status: ⬜ Planned (blocked on Step 6.5 pattern gate).
+
+Affected files and components:
+`apphosts/AppConfiguration.*.AppHost/`, `apphosts/AppConfiguration.AppHost/Program.cs`,
+`tests/integration/app-configuration/`, `tests/integration/apphost/`,
+`tests/aspire/AppConfiguration.Tests/`, `tests/aspire/Storage.*.Tests/`, and
+`docs/guides/testing.md`.
+
+- [ ] Audit `config-crud-and-paging.t` and split create/tags/content-type,
+  get + 304 cache validator (`if_none_match`), conditional update (`if_match`),
+  stale ETag 412 rejection, filtered listing pagination, label filtering, and
+  conditional delete into individual `.pl` scripts on a dedicated AppHost.
+- [ ] Audit `connection-wiring.t` across Blob, Queue, Table, and App
+  Configuration AppHosts and convert to pure per-behavior `.pl` scripts +
+  explicit xUnit assertions (mode marker, connection string injection, seed
+  file, no-echo redaction).
+- [ ] Verify zero `.t` files remain in Aspire-only integration directories,
+  confirm `prove` runs exclusively unit/tooling/smoke tests, and finalize
+  `docs/guides/testing.md` so Steps 7–8 Entra suites follow the finished
+  convention.
+
+Constraints: must preserve `AzureSdk:Target=live` compatibility across all four
+service AppHosts and maintain secret redaction across all outputs.
+
+Alternatives: stopping after Storage leaves App Configuration and wiring on the
+legacy `.t` wrapper convention, creating split standards before Steps 7–8.
+
+Focused validation: full `prove -r -I src\lib tests\unit\ tests\tooling\ tests\smoke\`
+and full `dotnet test tests\aspire\PerlAzureSdk.IntegrationTests.slnx` passing
+with explicit per-behavior cases across every suite.
+
+Gate: every Aspire integration suite across Blobs, Queues, Tables, App
+Configuration, and wiring exposes explicit per-behavior xUnit tests backed by
+pure `.pl` scripts on unbloated feature AppHosts.
 
 [Back to roadmap overview](#roadmap-overview)
 
@@ -1099,6 +1291,10 @@ a documented unsupported reason, or an explicit post-v1 deferral.
 
 | Timestamp | Summary |
 | --- | --- |
+| `2027-01-02 09:40:00 -06:00` | Condensed the 27 identical negative Storage HTTP opt-in `.pl` scripts into 3 parameterized `reject-invalid-configuration.pl` scripts (1 per service: Blobs, Queues, Tables) taking each scenario's unexpected-success message via Aspire `.WithArgs(...)` while preserving all 10 named Aspire resources and xUnit `[Theory]`/`[InlineData]` cases per service (6 `.pl` scripts total; all 30 tests PASS). |
+| `2027-01-01 22:50:00 -06:00` | Moved Storage HTTP opt-in non-loopback connection-string rewriting and TCP relay plumbing out of Perl (`HttpOptInTestSupport.pm` / deleted `tcp-relay.pl`) into Aspire (`StorageHttpOptInConfiguration` + `StorageHttpOptInRelay` in `PerlAzureSdk.AppHost.Commands`); Perl scripts now consume Aspire-injected `TEST_STORAGE_CONNECTION_STRING` and `TEST_ALLOW_HTTP_ENDPOINT` with zero hardcoded loopback addresses; verified all 30 HTTP opt-in tests (`Storage.Blobs.Tests` 10/10, `Storage.Queues.Tests` 10/10, `Storage.Tables.Tests` 10/10, PASS). |
+| `2027-01-01 12:39:33 -06:00` | Completed Step 6.5 (`✅ Done`, 5/5) and unblocked Steps 6.6–6.9: extended `PerlResourceTestFixture` with `RunResourceExpectingFailureAsync`, `PerlResourceExecutionResult`, and `AssertNoSecretLeakAsync`; replaced monolithic `tests/integration/storage/{blob,queue,table}-http-opt-in.t` with `HttpOptInTestSupport.pm`, `tcp-relay.pl` (eliminating previous silent Windows `azurite.localhost` `plan skip_all`), and 30 single-behavior `.pl` scripts across `blobs/`, `queues/`, and `tables/`; created dedicated `Storage.{Blobs,Queues,Tables}.HttpOptIn.AppHost` projects and `{Blob,Queue,Table}HttpOptInTests` xUnit `[Theory]`/`[Fact]` suites; updated `docs/guides/testing.md`; verified negative per-case failure attribution plus full runs (`PerlAzureSdk.AspireTesting.Tests` 6/6, `Storage.Blobs.Tests` 34/34, `Storage.Queues.Tests` 31/31, `Storage.Tables.Tests` 31/31, Perl offline suites `36 files, 340 tests`, all PASS). |
+| `2027-01-01 09:55:00 -06:00` | Fractured Step 6.5 into Steps 6.5–6.9 to audit and split all Aspire integration test suites (`6.5` HTTP opt-in, `6.6` Blobs, `6.7` Queues, `6.8` Tables, `6.9` App Configuration & wiring): locked dedicated feature AppHosts with explicit `AddPerlScript` per behavior, pure single-behavior `.pl` scripts strictly separate from `prove` `.t` tests, and raw-failure xUnit `[Theory]` assertions; started Step 6.5 (`🟡 In progress`). |
 | `2026-12-26 14:55:00 -06:00` | Added Step 6.5 (`⬜ Planned`) before Step 7 to surface explicit per-case xUnit `[Theory]` pass/failure assertions for Aspire-managed Perl integration tests (starting with the Step 5 non-loopback HTTP opt-in suites across Blobs, Queues, and Tables) instead of opaque single-`[Fact]` TAP wrappers. |
 | `2026-12-26 14:15:00 -06:00` | Completed Step 5 (`✅ Done`, 6/6): enforced HTTPS by default outside loopback (`localhost`, `127.0.0.1`, `[::1]`) in Blob, Queue, and Table `Uri` and `ConnectionString` parsers (rejecting remote `http://` and derived `DefaultEndpointsProtocol=http`); added explicit endpoint-bound `allow_http_endpoint` opt-in across `Uri`, `ConnectionString`, and `Blobs`/`Queues`/`Tables` Shared Key constructors (rejected on SAS); added dedicated `test-emulator-{blob,queue,table}-http-opt-in` Aspire integration resources and xUnit tests proving real non-loopback `azurite.localhost` HTTP round-trips; documented loopback and non-Aspire container-network usage in `current-auth-options.md` and POD; verified full offline Perl suite (`36 files, 340 tests, PASS`) and all three Aspire Azurite suites (`Storage.Blobs.Tests` 25/25, `Storage.Queues.Tests` 22/22, `Storage.Tables.Tests` 22/22, PASS). |
 | `2026-12-24 11:50:00 -06:00` | Completed Step 6 (`✅ Done`, 6/6) and unblocked Steps 7 and 8: implemented Core `AccessToken`, `TokenRequestContext`, `TokenCredential`, and `Policy::BearerToken` (remote HTTPS enforcement, Bearer-only check, `401 WWW-Authenticate` CAE claims & optional multi-tenant single-retry); implemented Identity `AuthenticationFailedError`, `CredentialUnavailableError`, fork-safe `TokenCache`, `OAuthClient` (sovereign allowlist, CAE `xms_cc` merge, RFC 6749 error normalization, internal transient retry, secret redaction), `ClientSecretCredential`, `WorkloadIdentityCredential` (K8s symlink tolerance, 64 KiB cap, 5-min TTL), and `EnvironmentCredential` (Gate 2.4 fail-fast on `AZURE_CLIENT_CERTIFICATE_PATH`); verified full unit suite (`30 files, 260 tests, PASS`). |

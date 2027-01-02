@@ -51,16 +51,25 @@ your own situation; this guide does not grant a tooling license.
 The one-off coverage audit is complete. Keep ownership rules here rather than
 maintaining a second catalog of test names and counts:
 
-- **Perl unit tests** own deterministic parsing, signing, pipeline, paging,
-  failure, and safety cases. Put regressions beside their existing owner, not
-  in separate review-specific files.
-- **Perl integration tests** own SDK behavior against the actual emulator or
-  selected live service. Keep the independent raw Blob protocol oracle, but
-  leave public-client CRUD assertions in the client integration test.
+- **Perl unit tests** (`tests/unit/**/*.t`, run via `prove`) own deterministic
+  parsing, signing, pipeline, paging, failure, and safety cases. Put regressions
+  beside their existing owner, not in separate review-specific files.
+- **Perl integration scripts** (`tests/integration/**/*.pl`, run via Aspire and
+  xUnit) own one focused SDK behavior per script against the actual emulator or
+  selected live service. Keep pure `.pl` integration scripts strictly separate
+  from `prove` `.t` unit tests so neither layer weakens its contract to be
+  dual-compatible. Positive scripts run the single behavior and exit zero;
+  negative scripts invoke the disallowed SDK path directly so the SDK `die`s
+  raw without `eval` or `Test::More` wrappers. Legacy multi-behavior `.t`
+  integration files are being split incrementally into per-behavior `.pl`
+  scripts.
 - **xUnit** owns AppHost startup, configuration guards, named resource
   execution, terminal status, timeout, bounded diagnostics, structured commands,
-  and disposal. A Perl test resource's successful exit proves its TAP passed;
-  its xUnit wrapper should not repeat those feature assertions.
+  disposal, and per-case assertions. For positive `.pl` scripts, xUnit calls
+  `RunResourceAsync` and asserts expected markers and secret redaction. For
+  negative `.pl` scripts, xUnit `[Theory]` cases call
+  `RunResourceExpectingFailureAsync`, assert non-zero exit and exact SDK error
+  substrings, and call `AssertNoSecretLeakAsync`.
 - **Tooling unit and workflow tests** cover different boundaries: script
   branches versus real subprocesses, checkpoints, and emulator interaction.
 - **Redaction checks** remain at Core, script, AppHost, and fixture boundaries
@@ -130,12 +139,16 @@ Check the .NET SDK, Aspire CLI, and container runtime before running the
 emulator suite. The CLI check is for manual AppHost operations; the tests
 themselves use `dotnet test`.
 
-All five AppHosts use `Microsoft.NET.Sdk` with `Aspire.Hosting.AppHost` `17.0.0`,
-matching the stable Aspire `17.0.0` hosting, testing, and Perl integration
-packages pinned in `Directory.Packages.props`. `Directory.Build.props` selects
-`net11.0` when building with a .NET 11+ SDK and falls back to `net10.0` on a
-.NET 10 SDK (or when explicitly overridden with
-`-p:AzureSdkTargetFramework=net10.0`).
+All AppHosts under `apphosts/` use `Microsoft.NET.Sdk` with
+`Aspire.Hosting.AppHost` `17.0.0`, matching the stable Aspire `17.0.0` hosting,
+testing, and Perl integration packages pinned in `Directory.Packages.props`.
+`Directory.Build.props` selects `net11.0` when building with a .NET 11+ SDK and
+falls back to `net10.0` on a .NET 10 SDK (or when explicitly overridden with
+`-p:AzureSdkTargetFramework=net10.0`). Feature suites with many explicit
+per-behavior Perl scripts use dedicated feature AppHosts (such as
+`Storage.Blobs.HttpOptIn.AppHost`, `Storage.Queues.HttpOptIn.AppHost`, and
+`Storage.Tables.HttpOptIn.AppHost`) so primary service AppHosts stay focused and
+fast.
 
 ```powershell
 dotnet --version
@@ -177,10 +190,14 @@ The integration flow is:
    dependency is ready.
 4. The xUnit method starts one named Perl resource through Aspire's resource
    command API. The AppHost sets `ASPIRE_INTEGRATION_TESTS=1` for integration
-   `.t` files.
-5. The Perl `.t` file performs the SDK or workflow assertions and emits TAP.
-   xUnit does not repeat those feature assertions; it requires the resource to
-   finish with exit code zero and captures bounded, redacted output on failure.
+   scripts.
+5. For per-behavior `.pl` integration scripts, each script tests one behavior
+   only: positive scripts exit zero (`RunResourceAsync`) and emit a concise
+   status line, while negative scripts let the SDK `die` raw so xUnit
+   `[Theory]` tests verify non-zero exit, exact error diagnostics
+   (`RunResourceExpectingFailureAsync`), and absence of raw connection secrets
+   (`AssertNoSecretLeakAsync`). Remaining legacy `.t` integration files emit
+   TAP and require exit code zero until migrated.
 6. Structured command tests call commands attached to an emulator resource and
    assert the returned data, validation failures, and credential redaction.
 7. xUnit disposes the AppHost after the class, which stops its resources and

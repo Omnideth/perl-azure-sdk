@@ -98,16 +98,6 @@ public partial class Program
                     .WithReference(tables)
                     .WaitFor(tables)
                     .WithExplicitStart();
-
-                builder.AddPerlScript(
-                    "test-emulator-table-http-opt-in",
-                    "../../tests/integration/storage",
-                    "table-http-opt-in.t")
-                    .WithReference(tables)
-                    .WaitFor(tables)
-                    .WithExplicitStart()
-                    .WithEnvironment("AZURE_SDK_TEST_MODE", target)
-                    .WithEnvironment(IntegrationTestMarker, "1");
             }
 
             if (target == "live")

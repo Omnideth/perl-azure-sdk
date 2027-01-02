@@ -33,4 +33,31 @@ public sealed class PerlResourceTestFixtureTests(
         exception.ResourceOutput.ShouldContain("AccountKey=[REDACTED]");
         exception.ResourceOutput.ShouldNotContain("fixture-secret");
     }
+
+    [Fact]
+    public async Task RunResourceExpectingFailureAsync_FailingPerlTest_ReturnsNonZeroExitAndRedactedOutput()
+    {
+        var result = await fixture.RunResourceExpectingFailureAsync("perl-test-failure");
+
+        output.WriteLine(result.Output);
+        result.ResourceName.ShouldBe("perl-test-failure");
+        result.State.ShouldBe(KnownResourceStates.Finished);
+        result.ExitCode.ShouldNotBe(0);
+        result.Output.ShouldContain("fixture fails intentionally");
+        result.Output.ShouldContain("AccountKey=[REDACTED]");
+        result.Output.ShouldNotContain("fixture-secret");
+    }
+
+    [Fact]
+    public async Task RunResourceExpectingFailureAsync_PassingPerlTest_ThrowsUnexpectedSuccess()
+    {
+        var exception = await Should.ThrowAsync<PerlResourceExecutionException>(
+            fixture.RunResourceExpectingFailureAsync("perl-test-success"));
+
+        output.WriteLine(exception.ResourceOutput);
+        exception.ResourceName.ShouldBe("perl-test-success");
+        exception.State.ShouldBe(KnownResourceStates.Finished);
+        exception.ExitCode.ShouldBe(0);
+        exception.Message.ShouldContain("Expected Perl resource 'perl-test-success' to fail");
+    }
 }
